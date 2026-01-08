@@ -27,14 +27,14 @@ interface Task {
 // Update the Message interface to match the API service
 interface Message {
     _id?: string;
-    messageType: 'new order' | 'order status change' | 'order update' | 'others' ;
+    messageType: 'new order' | 'order status change' | 'order update' | 'others' | 'task related' | 'inventory record' | 'qc check' | 'order dispatch';
     messageTitle: string;
     messageContent: string;
     postedBy: string;
     orderRelated?: boolean;
     orderNumber?: string;
     postDate?: Date | string;
-    read?: boolean;
+    readBy?: string[];
 }
 
 type SortField = 'dueDate' | 'priority' | null;
@@ -169,9 +169,9 @@ export default function Overview() {
 
             // 2. Create a new message
             const messagePayload: Message = {
-                messageType: 'others', // Use 'others' since 'task started' is not in the API type
-                messageTitle: `${currentUser.username} has started ${selectedTask.title}`,
-                messageContent: messageContent || 'Task has been started.',
+                messageType: 'task related',
+                messageTitle: `${currentUser.username} 开始了任务: ${selectedTask.title}`,
+                messageContent: messageContent || '任务已开始。',
                 postedBy: currentUser.username,
                 orderRelated: selectedTask.orderRelated,
                 orderNumber: selectedTask.orderNumber
@@ -203,9 +203,9 @@ export default function Overview() {
 
             // 2. Create a new message
             const messagePayload: Message = {
-                messageType: 'others', // Using 'others' since API might not have 'task completed'
-                messageTitle: `${currentUser.username} has completed ${selectedTask.title}`,
-                messageContent: completionMessage || 'Task has been completed.',
+                messageType: 'task related',
+                messageTitle: `${currentUser.username} 完成了任务: ${selectedTask.title}`,
+                messageContent: completionMessage || '任务已完成。',
                 postedBy: currentUser.username,
                 orderRelated: selectedTask.orderRelated,
                 orderNumber: selectedTask.orderNumber
@@ -394,6 +394,21 @@ export default function Overview() {
         }
     };
 
+    const handleMarkAsRead = async (messageId: string) => {
+        if (!currentUser || !currentUser.username) return;
+        try {
+            await messageService.markAsRead(messageId, currentUser.username);
+            // Update local state instead of full refresh
+            setMessages((prev: Message[]) => prev.map((msg: Message) => 
+                msg._id === messageId 
+                    ? { ...msg, readBy: [...(msg.readBy || []), currentUser.username] } 
+                    : msg
+            ));
+        } catch (err) {
+            console.error('Failed to mark message as read:', err);
+        }
+    };
+
     // Add a function to format the date
     const formatDate = (dateString: string | Date | undefined) => {
         if (!dateString) return 'Unknown date';
@@ -409,15 +424,22 @@ export default function Overview() {
             case 'order status change':
                 return <Badge bg="info">订单状态变更</Badge>;
             case 'order update':
-                return <Badge bg="warning">订单更新</Badge>;
+                return <Badge bg="primary">订单更新</Badge>;
+            case 'task related':
+                return <Badge bg="dark">任务相关</Badge>;
+            case 'inventory record':
+                return <Badge style={{ backgroundColor: '#fd7e14' }}>出入库记录</Badge>;
+            case 'qc check':
+                return <Badge bg="danger">质检结果</Badge>;
+            case 'order dispatch':
+                return <Badge bg="warning" text="dark">订单发货</Badge>;
             case 'others':
-                return <Badge bg="secondary">信息</Badge>;
+                return <Badge bg="secondary">其他信息</Badge>;
             default:
                 return <Badge bg="secondary">{type}</Badge>;
         }
     };
 
-    // Add render function for messages
     const renderMessages = () => {
         if (messagesLoading) {
             return (
@@ -437,47 +459,73 @@ export default function Overview() {
 
         return (
             <ListGroup>
-                {messages.map((message) => (
+                {messages.map((message: Message) => {
+                    const isRead = message.readBy?.includes(currentUser?.username);
+                    return (
                     <ListGroup.Item
                         key={message._id}
-                        className={message.read ? '' : 'fw-bold'}
+                            className={isRead ? '' : 'fw-bold'}
                         action
                     >
-                        <div className="d-flex justify-content-between align-items-start">
-                            <div>
-                                <div className="mb-1">
-                                    {getMessageTypeBadge(message.messageType)}{' '}
-                                    <span className="ms-2">{message.messageTitle}</span>
+                            <div className="d-flex justify-content-between align-items-center">
+                                <div className="flex-grow-1">
+                                    {/* 第一行：消息类型、订单号、发送信息 */}
+                                    <div className="d-flex align-items-center mb-1 flex-wrap gap-2">
+                                        {getMessageTypeBadge(message.messageType)}
+                                        {message.orderRelated && message.orderNumber && (
+                                            <Badge bg="secondary" pill>
+                                                订单: {message.orderNumber}
+                                            </Badge>
+                                        )}
+                                        <span className="text-muted small">
+                                            来自: {message.postedBy} · {formatDate(message.postDate)}
+                                        </span>
+                                    </div>
+                                    {/* 第二行：消息内容 */}
+                                    <div className="mb-0">
+                                        <span className="me-2">{message.messageTitle}</span>
+                                        <span className="text-muted fw-normal">{message.messageContent}</span>
+                                    </div>
                                 </div>
-                                <p className="text-muted mb-1 small">
-                                    来自: {message.postedBy} · {formatDate(message.postDate)}
-                                </p>
-                                <p className="mb-0">{message.messageContent}</p>
-                            </div>
-                            {message.orderRelated && message.orderNumber && (
-                                <Badge
-                                    bg="secondary"
-                                    pill
-                                    className="mt-1"
-                                >
-                                    订单: {message.orderNumber}
-                                </Badge>
-                            )}
+                                <div className="ms-3" style={{ minWidth: '80px', textAlign: 'right' }}>
+                                    {!isRead ? (
+                                        <Button 
+                                            size="sm" 
+                                            variant="outline-primary"
+                                            className="px-3"
+                                            onClick={(e: React.MouseEvent) => {
+                                                e.stopPropagation();
+                                                if (message._id) handleMarkAsRead(message._id);
+                                            }}
+                                        >
+                                            查收
+                                        </Button>
+                                    ) : (
+                                        <small className="text-muted italic">已读</small>
+                                    )}
+                                </div>
                         </div>
                     </ListGroup.Item>
-                ))}
+                    );
+                })}
             </ListGroup>
         );
     };
 
     return (
-        <div className="container mt-4">
-            {/* Annual Task Summary - Only visible to ADMIN, PMANAGER, and MKT */}
-            <SummaryBadge />
+        <div className="h-100">
+            <Card className="h-100">
+                <Card.Header>
+                    <h3 className="mb-0">概览</h3>
+                </Card.Header>
+                <Card.Body className="overflow-auto">
+                    <div className="container-fluid">
+                        {/* Annual Task Summary - Only visible to ADMIN, PMANAGER, and MKT */}
+                        <SummaryBadge />
 
-            <Card className="mt-4">
-                <Card.Header className="d-flex justify-content-between align-items-center">
-                    <h3>我的任务</h3>
+                        <Card className="mt-4">
+                            <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5>我的任务</h5>
                     <div>
                         <Form.Select
                             size="sm"
@@ -509,25 +557,28 @@ export default function Overview() {
                 </Card.Body>
             </Card>
 
-            {currentUser && (
-                <div className="mt-4">
-                    <Card>
-                        <Card.Header className="d-flex justify-content-between align-items-center">
-                            <h3>最近消息</h3>
-                            <Button
-                                variant="outline-secondary"
-                                size="sm"
-                                onClick={fetchMessages}
-                            >
-                                刷新
-                            </Button>
-                        </Card.Header>
-                        <Card.Body>
-                            {renderMessages()}
-                        </Card.Body>
-                    </Card>
-                </div>
-            )}
+                        {currentUser && (
+                            <div className="mt-4">
+                                <Card>
+                                    <Card.Header className="d-flex justify-content-between align-items-center">
+                                        <h5>最近消息</h5>
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={fetchMessages}
+                                        >
+                                            刷新
+                                        </Button>
+                                    </Card.Header>
+                                    <Card.Body>
+                                        {renderMessages()}
+                                    </Card.Body>
+                                </Card>
+                            </div>
+                        )}
+                    </div>
+                </Card.Body>
+            </Card>
 
             {/* Task Start Modal */}
             <Modal show={showStartModal} onHide={() => setShowStartModal(false)}>

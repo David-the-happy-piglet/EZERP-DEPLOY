@@ -6,8 +6,10 @@ interface CustomerFormModalProps {
     show: boolean;
     initialCustomer: Customer | null;
     onClose: () => void;
+    onDismiss?: () => void;
     onSubmit: (payload: {
         companyName: string;
+        CompanyNickname: string;
         name: string;
         department: string;
         position: string;
@@ -18,6 +20,7 @@ interface CustomerFormModalProps {
 
 export default function CustomerFormModal({ show, initialCustomer, onClose, onSubmit }: CustomerFormModalProps) {
     const [companyName, setCompanyName] = useState('');
+    const [CompanyNickname, setCompanyNickname] = useState('');
     const [name, setName] = useState('');
     const [department, setDepartment] = useState('');
     const [position, setPosition] = useState('');
@@ -27,6 +30,7 @@ export default function CustomerFormModal({ show, initialCustomer, onClose, onSu
     useEffect(() => {
         if (initialCustomer) {
             setCompanyName(initialCustomer.companyName || '');
+            setCompanyNickname(initialCustomer.CompanyNickname || '');
             setName(initialCustomer.name || '');
             setDepartment(initialCustomer.department || '');
             setPosition(initialCustomer.position || '');
@@ -34,6 +38,7 @@ export default function CustomerFormModal({ show, initialCustomer, onClose, onSu
             setAddress(initialCustomer.address || '');
         } else {
             setCompanyName('');
+            setCompanyNickname('');
             setName('');
             setDepartment('');
             setPosition('');
@@ -44,13 +49,13 @@ export default function CustomerFormModal({ show, initialCustomer, onClose, onSu
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        await onSubmit({ companyName, name, department, position, phone: phone || undefined, address });
+        await onSubmit({ companyName, CompanyNickname, name, department, position, phone: phone || undefined, address });
     };
 
     return (
         <Modal show={show} onHide={onClose}>
             <Modal.Header closeButton>
-                <Modal.Title>{initialCustomer ? 'Edit Customer' : 'Create New Customer'}</Modal.Title>
+                <Modal.Title>{initialCustomer ? '编辑客户' : '新建客户'}</Modal.Title>
             </Modal.Header>
             <Modal.Body>
                 <Form onSubmit={handleSubmit}>
@@ -60,6 +65,15 @@ export default function CustomerFormModal({ show, initialCustomer, onClose, onSu
                             type="text"
                             value={companyName}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCompanyName(e.target.value)}
+                            required
+                        />
+                    </Form.Group>
+                    <Form.Group className="mb-3">
+                        <Form.Label>公司简称</Form.Label>
+                        <Form.Control
+                            type="text"
+                            value={CompanyNickname}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCompanyNickname(e.target.value)}
                             required
                         />
                     </Form.Group>

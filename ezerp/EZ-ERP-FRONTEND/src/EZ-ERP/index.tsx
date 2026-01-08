@@ -3,7 +3,6 @@ import WelcomeBadge from "./WelcomeBadge";
 import Account from "./Account";
 import Customer from "./Customer";
 import Orders from "./Orders";
-import Finance from "./Finance";
 import Overview from "./Overview";
 import MainPageNav from "./MainPageNav";
 import ProtectedRoute from "./Login/ProtectedRoute";
@@ -14,6 +13,7 @@ import Inventory from "./Inventory";
 import './style.css';
 import OrderCreate from "./Orders/orderCreate";
 import OrderEdit from "./Orders/orderEdit";
+import ProductManagement from "./Product";
 
 export default function EZ_ERP() {
     return (
@@ -38,7 +38,7 @@ export default function EZ_ERP() {
                         <Route path="PM" element={<ProtectedRoute><ProjectManagement /></ProtectedRoute>} />
                         <Route path="PM/:orderNumber/Tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
                         <Route path="Customers/*" element={<ProtectedRoute><Customer /></ProtectedRoute>} />
-                        <Route path="Finance/*" element={<ProtectedRoute><Finance /></ProtectedRoute>} />
+                        <Route path="Product" element={<ProtectedRoute><ProductManagement /></ProtectedRoute>} />
                         <Route path="Account/*" element={<ProtectedRoute><Account /></ProtectedRoute>} />
                         <Route path="HR/*" element={<ProtectedRoute><HumanResource /></ProtectedRoute>} />
                         <Route path="Inventory/*" element={<ProtectedRoute><Inventory /></ProtectedRoute>} />

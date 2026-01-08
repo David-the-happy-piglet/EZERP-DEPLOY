@@ -15,6 +15,14 @@ export default function CustomerDetailsModal({ show, customer, onClose }: Custom
             </Modal.Header>
             <Modal.Body>
                 <div className="mb-3">
+                    <h6 className="text-muted">公司名称</h6>
+                    <p>{customer?.companyName}</p>
+                </div>
+                <div className="mb-3">
+                    <h6 className="text-muted">公司简称</h6>
+                    <p>{customer?.CompanyNickname}</p>
+                </div>
+                <div className="mb-3">
                     <h6 className="text-muted">名称</h6>
                     <p>{customer?.name}</p>
                 </div>

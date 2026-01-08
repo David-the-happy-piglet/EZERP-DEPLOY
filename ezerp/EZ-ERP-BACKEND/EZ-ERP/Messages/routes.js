@@ -13,7 +13,7 @@ const validateMessageData = (req, res, next) => {
     }
 
     // Validate message type
-    const validTypes = ['new order', 'order status change', 'order update', 'others'];
+    const validTypes = ['new order', 'order status change', 'order update', 'others', 'task related', 'inventory record', 'qc check', 'order dispatch'];
     if (!validTypes.includes(messageType)) {
         return res.status(400).json({ error: 'Invalid message type' });
     }
@@ -75,7 +75,11 @@ router.get('/type/:messageType', async (req, res) => {
 // Get unread messages
 router.get('/unread', async (req, res) => {
     try {
-        const messages = await messageDAO.getUnreadMessages();
+        const username = req.session?.user?.username;
+        if (!username) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+        const messages = await messageDAO.getUnreadMessages(username);
         res.json(messages);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -98,7 +102,11 @@ router.put('/:id', validateMessageData, async (req, res) => {
 // Mark message as read
 router.put('/:id/read', async (req, res) => {
     try {
-        const message = await messageDAO.markMessageAsRead(req.params.id);
+        const username = req.session?.user?.username || req.body.username;
+        if (!username) {
+            return res.status(400).json({ error: 'Username is required' });
+        }
+        const message = await messageDAO.markMessageAsRead(req.params.id, username);
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }

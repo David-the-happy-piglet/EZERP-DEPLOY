@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Form } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { itemService } from '../services/api';
@@ -30,11 +30,12 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
     const [error, setError] = useState<string | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
+    const [onlyInStock, setOnlyInStock] = useState(false);
     const [sortField, setSortField] = useState<SortField>('name');
     const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
 
     // Check if user has permission to view stock
-    const canViewStock = currentUser && ['ADMIN', 'PMANAGER', 'INVENTORY'].includes(currentUser.role);
+    const canViewStock = !!currentUser;
 
     useEffect(() => {
         if (canViewStock) {
@@ -44,7 +45,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
 
     useEffect(() => {
         filterAndSortItems();
-    }, [items, searchTerm, typeFilter, sortField, sortDirection]);
+    }, [items, searchTerm, typeFilter, onlyInStock, sortField, sortDirection]);
 
     const fetchItems = async () => {
         try {
@@ -74,6 +75,11 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
         // Apply type filter
         if (typeFilter) {
             filtered = filtered.filter(item => item.type === typeFilter);
+        }
+
+        // Apply in-stock filter
+        if (onlyInStock) {
+            filtered = filtered.filter(item => item.quantity > 0);
         }
 
         // Apply sorting
@@ -131,19 +137,15 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                 return <Badge bg="primary">原料</Badge>;
             case 'SEMI_PRODUCT':
                 return <Badge bg="warning">半成品</Badge>;
+            case 'OTHER':
+                return <Badge bg="info">其他</Badge>;
             default:
                 return <Badge bg="secondary">{type}</Badge>;
         }
     };
 
     const getQuantityBadge = (quantity: number) => {
-        if (quantity === 0) {
-            return <Badge bg="danger">缺货</Badge>;
-        } else if (quantity < 10) {
-            return <Badge bg="warning">库存不足</Badge>;
-        } else {
-            return <Badge bg="success">{quantity}</Badge>;
-        }
+        return <span className={quantity < 10 ? "text-warning fw-bold" : "text-success fw-bold"}>{quantity}</span>;
     };
 
     const getUniqueTypes = () => {
@@ -163,7 +165,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                     <Card.Body className="text-center">
                         <Alert variant="warning">
                             <h4>权限不足</h4>
-                            <p>只有 ADMIN、PMANAGER 和 INVENTORY 角色可以查看库存信息</p>
+                            <p>请先登录以查看库存信息</p>
                             <Button variant="outline-secondary" onClick={onBack}>
                                 返回
                             </Button>
@@ -206,7 +208,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
 
                     {/* Summary Cards */}
                     <Row className="mb-4">
-                        <Col md={4}>
+                        <Col md={6}>
                             <Card className="bg-primary text-white">
                                 <Card.Body className="text-center">
                                     <h4>{filteredItems.length}</h4>
@@ -214,19 +216,11 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                 </Card.Body>
                             </Card>
                         </Col>
-                        <Col md={4}>
+                        <Col md={6}>
                             <Card className="bg-success text-white">
                                 <Card.Body className="text-center">
                                     <h4>{getTotalItems()}</h4>
                                     <p className="mb-0">总数量</p>
-                                </Card.Body>
-                            </Card>
-                        </Col>
-                        <Col md={4}>
-                            <Card className="bg-warning text-white">
-                                <Card.Body className="text-center">
-                                    <h4>{filteredItems.filter(item => item.quantity === 0).length}</h4>
-                                    <p className="mb-0">缺货物品</p>
                                 </Card.Body>
                             </Card>
                         </Col>
@@ -248,19 +242,31 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                         <Col md={6}>
                             <Form.Group>
                                 <Form.Label>物品类型</Form.Label>
+                                <div className="d-flex align-items-center">
                                 <Form.Select
                                     value={typeFilter}
                                     onChange={(e) => setTypeFilter(e.target.value)}
+                                        className="me-3"
                                 >
                                     <option value="">所有类型</option>
                                     {getUniqueTypes().map(type => (
                                         <option key={type} value={type}>
                                             {type === 'PRODUCT' ? '产品' : 
                                              type === 'MATERIAL' ? '原料' : 
-                                             type === 'SEMI_PRODUCT' ? '半成品' : type}
+                                             type === 'SEMI_PRODUCT' ? '半成品' : 
+                                             type === 'OTHER' ? '其他' : type}
                                         </option>
                                     ))}
                                 </Form.Select>
+                                    <Form.Check 
+                                        type="checkbox"
+                                        id="only-in-stock-checkbox"
+                                        label="仅看有库存"
+                                        checked={onlyInStock}
+                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setOnlyInStock(e.target.checked)}
+                                        className="text-nowrap"
+                                    />
+                                </div>
                             </Form.Group>
                         </Col>
                     </Row>
@@ -292,7 +298,6 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                     </th>
                                     <th>规格</th>
                                     <th>标准</th>
-                                    <th>单价</th>
                                     <th 
                                         onClick={() => handleSort('createdAt')}
                                         style={{ cursor: 'pointer' }}
@@ -316,7 +321,6 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                         <td>{getQuantityBadge(item.quantity)}</td>
                                         <td>{item.size || '-'}</td>
                                         <td>{item.standard || '-'}</td>
-                                        <td>{item.price ? `¥${item.price.toLocaleString()}` : '-'}</td>
                                         <td>
                                             {new Date(item.createdAt).toLocaleDateString()}
                                         </td>

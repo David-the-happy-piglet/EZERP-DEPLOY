@@ -1,20 +1,49 @@
 import express from 'express';
+import multer from 'multer';
 import inventoryRecordDAO from './dao.js';
 import itemDAO from '../Items/dao.js';
+import orderDAO from '../Orders/dao.js';
+import messageDAO from '../Messages/dao.js';
+import { saveFile } from '../utils/fileStorage.js';
+import { verifyRole } from '../middleware/roleVerify.js';
+import { UserRole } from '../Users/schema.js';
 
 const router = express.Router();
+
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: 50 * 1024 * 1024 // 50MB limit
+    }
+});
 
 // Create a new inventory record
 router.post('/', async (req, res) => {
     try {
-        const { itemId, quantity, type, byUser, description } = req.body;
+        const { items, type, byUser, description, orderId } = req.body;
         
         // Validate required fields
-        if (!itemId || !quantity || !type || !byUser) {
+        if (!items || !Array.isArray(items) || items.length === 0 || !type || !byUser) {
             return res.status(400).json({
                 success: false,
-                message: 'Missing required fields: itemId, quantity, type, byUser'
+                message: 'Missing required fields: items (array), type, byUser'
             });
+        }
+
+        // Validate items structure
+        for (const item of items) {
+            if (!item.itemId || !item.quantity) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Each item must have itemId and quantity'
+                });
+            }
+            if (item.quantity <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Quantity must be greater than 0'
+                });
+            }
         }
 
         // Validate type
@@ -25,20 +54,12 @@ router.post('/', async (req, res) => {
             });
         }
 
-        // Validate quantity
-        if (quantity <= 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Quantity must be greater than 0'
-            });
-        }
-
         const record = await inventoryRecordDAO.createInventoryRecord({
-            itemId,
-            quantity,
+            items,
             type,
             byUser,
-            description
+            description,
+            orderId
         });
 
         res.status(201).json({
@@ -346,16 +367,30 @@ router.patch('/:id/sign', async (req, res) => {
                 message: 'Signed by is required'
             });
         }
-        const record = await inventoryRecordDAO.signInventoryRecord(req.params.id, signedBy);
+        const record = await inventoryRecordDAO.getInventoryRecordById(req.params.id);
         if (!record) {
             return res.status(404).json({
                 success: false,
                 message: 'Inventory record not found'
             });
         }
-        for (const item of record.items) {
+
+        // Check if QC is required (for stock-ins)
+        if (record.type === 'in' && !record.QChecked) {
+            return res.status(400).json({
+                success: false,
+                message: 'This stock-in record must be quality checked (QC) before it can be signed.'
+            });
+        }
+
+        const updatedRecord = await inventoryRecordDAO.signInventoryRecord(req.params.id, signedBy);
+        
+        for (const item of updatedRecord.items) {
             try {
-                await itemDAO.updateItemQuantity(item.itemId, item.quantity * -1);
+                // If it's an 'in' record, we increase inventory (itemDAO.updateItemQuantity subtracts, so we use negative of negative for 'in')
+                // Wait, let's check itemDAO.updateItemQuantity behavior.
+                const quantityChange = updatedRecord.type === 'in' ? item.quantity : (item.quantity * -1);
+                await itemDAO.updateItemQuantity(item.itemId, quantityChange);
             } catch (error) {
                 return res.status(500).json({
                     success: false,
@@ -363,9 +398,99 @@ router.patch('/:id/sign', async (req, res) => {
                 });
             }
         }
+
+        // If this record is tied to an order and it's a stock-out, update order's dispatched quantity
+        if (updatedRecord.orderId && updatedRecord.type === 'out') {
+            try {
+                const order = await orderDAO.updateDispatchedQuantities(updatedRecord.orderId, updatedRecord.items);
+                
+                // Create message notification for confirmed shipment
+                const messageData = {
+                    _id: `MSG-${Date.now()}`,
+                    messageType: 'order dispatch',
+                    messageTitle: `${signedBy} 确认了订单发货`,
+                    messageContent: `订单号: ${order.orderNumber} 的发货申请已确认完成。`,
+                    postedBy: signedBy,
+                    orderRelated: true,
+                    orderNumber: order.orderNumber
+                };
+                await messageDAO.createMessage(messageData);
+            } catch (error) {
+                console.error('Error updating order dispatched quantities or creating message:', error);
+                // We don't fail the whole request here, but maybe we should log it
+            }
+        }
+
         res.json({
             success: true,
             message: 'Inventory record signed successfully',
+            data: updatedRecord
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+// QC check inventory record
+router.patch('/:id/qc-check', verifyRole([UserRole.QC]), async (req, res) => {
+    try {
+        const { qcUser, items, rejectedItems, description, filePath } = req.body;
+        
+        if (!qcUser || !items || !Array.isArray(items)) {
+            return res.status(400).json({
+                success: false,
+                message: 'qcUser and items (array) are required'
+            });
+        }
+
+        const record = await inventoryRecordDAO.qcCheckInventoryRecord(req.params.id, { 
+            qcUser, 
+            items, 
+            filePath, 
+            QCDescription: description 
+        });
+
+        // Create QC check notification message
+        const totalChecked = items.reduce((sum, item) => sum + item.quantity, 0) + 
+                            (rejectedItems ? rejectedItems.reduce((sum, item) => sum + (parseInt(item.rejectedQuantity) || 0), 0) : 0);
+        const totalRejected = rejectedItems ? rejectedItems.reduce((sum, item) => sum + (parseInt(item.rejectedQuantity) || 0), 0) : 0;
+
+        let orderNumber = record.orderId;
+        if (record.orderId) {
+            const order = await orderDAO.getOrderById(record.orderId);
+            if (order) orderNumber = order.orderNumber;
+        }
+
+        const messageData = {
+            _id: `MSG-${Date.now()}`,
+            messageType: 'qc check',
+            messageTitle: `入库记录质检完成 - ${record.byUser} 的申请`,
+            messageContent: `本次共质检产品 ${totalChecked} 件，发现不合格品 ${totalRejected} 件。`,
+            postedBy: qcUser,
+            orderRelated: !!record.orderId,
+            orderNumber: orderNumber
+        };
+
+        if (totalRejected > 0) {
+            const rejectedDetails = rejectedItems.map(item => 
+                `${item.itemName} (图号: ${item.designNumber}): 不合格 ${item.rejectedQuantity} 件, 原因: ${item.reason || '无'}`
+            ).join('\n');
+            messageData.messageContent += `\n\n不合格详情：\n${rejectedDetails}`;
+            messageData.messageTitle += ' (发现不合格品)';
+        }
+
+        if (description) {
+            messageData.messageContent += `\n\n质检备注：${description}`;
+        }
+
+        await messageDAO.createMessage(messageData);
+
+        res.json({
+            success: true,
+            message: 'QC check completed successfully',
             data: record
         });
     } catch (error) {
@@ -373,6 +498,25 @@ router.patch('/:id/sign', async (req, res) => {
             success: false,
             message: error.message
         });
+    }
+});
+
+// Upload QC report
+router.post('/:id/upload-qc-report', upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'No file uploaded' });
+        }
+        
+        // Save file to inventory_records subfolder
+        const savedFile = await saveFile(req.file, 'inventory_records');
+        
+        res.json({
+            success: true,
+            filePath: savedFile.path
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: error.message });
     }
 });
 

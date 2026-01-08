@@ -1,4 +1,4 @@
-import { UserRole } from '../User/schema.js';
+import { UserRole } from '../Users/schema.js';
 
 /**
  * Middleware to verify if a user has the required role to access a route
@@ -60,10 +60,10 @@ export const isEmployee = () => {
         UserRole.HR,
         UserRole.MKT,
         UserRole.MACHINING,
-        UserRole.QUALITY,
-        UserRole.SURFACE_PROCESSING,
+        UserRole.QC,
+        UserRole.INVENTORY,
+        UserRole.PMANAGER,
         UserRole.FINANCE,
-        UserRole.PROJECT_MANAGEMENT,
         UserRole.ADMIN
     ]);
 };
@@ -97,7 +97,7 @@ export const isMachining = () => {
  * @returns {Function} - Express middleware function
  */
 export const isQC = () => {
-    return verifyRole([UserRole.QUALITY, UserRole.ADMIN]);
+    return verifyRole([UserRole.QC, UserRole.ADMIN]);
 };
 
 /**

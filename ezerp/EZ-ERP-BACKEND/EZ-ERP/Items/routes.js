@@ -1,7 +1,8 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import multer from 'multer';
 import itemDAO from './dao.js';
-import { saveFile, getFilePath, fileExists } from '../utils/fileStorage.js';
+import { saveFile, getFilePath, fileExists, listFiles } from '../utils/fileStorage.js';
 
 const router = express.Router();
 
@@ -15,14 +16,14 @@ const upload = multer({
 
 // Middleware to validate item data
 const validateItemData = (req, res, next) => {
-    const { name, type, orderId, price, quantity, size, standard, description } = req.body;
+    const { name, type, orderId, quantity, size, standard, description } = req.body;
     if (orderId) {
         if (!mongoose.Types.ObjectId.isValid(orderId)) {
             return res.status(400).json({ error: 'Invalid order id' });
         }
     }
-    if (!name || !type || !price || !quantity || !size || !standard || !description) {
-        return res.status(400).json({ error: 'Name, type, price, quantity, size, standard, and description are required' });
+    if (!name || !type || !quantity || !size || !standard || !description) {
+        return res.status(400).json({ error: 'Name, type, quantity, size, standard, and description are required' });
     }
     next();
 };
@@ -48,18 +49,33 @@ router.get('/:id', async (req, res) => {
 router.get('/image/:id', async (req, res) => {
     try {
         const item = await itemDAO.getItemById(req.params.id);
-        if (!item || !item.imagePath) {
-            return res.status(404).json({ message: 'Item image not found' });
+        if (!item || !item.folderPath) {
+            return res.status(404).json({ message: 'Item folder not found' });
         }
-        if (!fileExists(item.imagePath)) {
-            return res.status(404).json({ message: 'Image file not found' });
+        // Since folderPath is now a directory, we might need a different way to handle "image"
+        // But for now let's just update the field name to avoid errors
+        if (!fileExists(item.folderPath)) {
+            return res.status(404).json({ message: 'Folder not found' });
         }
         // Return the URL path for the client to access
-        res.status(200).json({ url: `/files/${item.imagePath}` });
+        res.status(200).json({ url: `/files/${item.folderPath}` });
     } catch (error) {
-        res.status(500).json({ message: 'Error fetching item image', error: error.message });
+        res.status(500).json({ message: 'Error fetching item folder', error: error.message });
     }
 });
+router.get('/:id/files', async (req, res) => {
+    try {
+        const item = await itemDAO.getItemById(req.params.id);
+        if (!item || !item.folderPath) {
+            return res.status(200).json([]);
+        }
+        const files = listFiles(item.folderPath);
+        res.status(200).json(files);
+    } catch (error) {
+        res.status(500).json({ message: 'Error listing files', error: error.message });
+    }
+});
+
 router.get('/order/:orderNumber', async (req, res) => {
     try {
         const items = await itemDAO.getItemsByOrderNumber(req.params.orderNumber);
@@ -83,11 +99,32 @@ router.post('/:id/upload-image', upload.single('file'), async (req, res) => {
         if (!req.file) {
             return res.status(400).json({ message: 'No file uploaded' });
         }
-        const savedFile = await saveFile(req.file, 'item');
-        const item = await itemDAO.updateItemImage(req.params.id, savedFile.path);
-        res.status(200).json(item);
+        
+        const item = await itemDAO.getItemById(req.params.id);
+        if (!item) {
+            return res.status(404).json({ message: 'Item not found' });
+        }
+
+        const subDir = item.designNumber ? item.designNumber.replace(/[^a-zA-Z0-9_-]/g, '_') : null;
+        const savedFile = await saveFile(req.file, 'item', subDir);
+        
+        // Update the item with the new file path in the folderPath field.
+        const updatedItem = await itemDAO.updateItemImage(req.params.id, savedFile.path);
+        res.status(200).json(updatedItem);
     } catch (error) {
         res.status(500).json({ message: 'Error uploading image', error: error.message });
+    }
+});
+
+router.put('/:id', async (req, res) => {
+    try {
+        const item = await itemDAO.updateItem(req.params.id, req.body);
+        if (!item) {
+            return res.status(404).json({ message: 'Item not found' });
+        }
+        res.status(200).json(item);
+    } catch (error) {
+        res.status(500).json({ message: 'Error updating item', error: error.message });
     }
 });
 

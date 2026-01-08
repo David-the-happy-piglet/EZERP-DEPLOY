@@ -6,6 +6,8 @@ export const Role = {
     CHEMIST: 'CHEMIST',
     FINANCE: 'FINANCE',
     HR: 'HR',
+    INVENTORY: 'INVENTORY',
+    PMANAGER: 'PMANAGER',
     GUEST: 'GUEST'
 } as const;
 
@@ -17,6 +19,8 @@ const chineseToCodeMap: Record<string, string> = {
     '镀金': Role.CHEMIST,
     '财务': Role.FINANCE,
     '人力资源': Role.HR,
+    '仓库': Role.INVENTORY,
+    '项目经理': Role.PMANAGER,
     '访客': Role.GUEST,
 };
 

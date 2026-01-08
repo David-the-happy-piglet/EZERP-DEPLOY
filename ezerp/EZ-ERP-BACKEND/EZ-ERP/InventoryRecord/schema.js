@@ -28,6 +28,20 @@ const inventoryRecordSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
+    QChecked: {
+        type: Boolean,
+        required: true,
+        default: false
+    },
+    QCheckedBy: {
+        type: String,
+        ref: 'User',
+    },
+    QCheckedAt: {
+        type: Date,
+        required: true,
+        default: Date.now
+    },
     signed: {
         type: Boolean,
         required: true,
@@ -41,6 +55,19 @@ const inventoryRecordSchema = new mongoose.Schema({
         }
     },
     description: {
+        type: String,
+        required: false
+    },
+    QCDescription: {
+        type: String,
+        required: false
+    },
+    orderId: {
+        type: String,
+        ref: 'Order',
+        required: false
+    },
+    filePath: {
         type: String,
         required: false
     },

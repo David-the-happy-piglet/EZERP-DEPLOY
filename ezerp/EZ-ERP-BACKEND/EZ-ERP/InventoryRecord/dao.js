@@ -173,6 +173,34 @@ class InventoryRecordDAO {
         }
     }
 
+    // QC check inventory record
+    async qcCheckInventoryRecord(id, { qcUser, items, filePath, QCDescription }) {
+        try {
+            const record = await InventoryRecord.findById(id);
+            if (!record) throw new Error('Inventory record not found');
+
+            // Update quantities to only include passed items
+            record.items = items.map(item => ({
+                itemId: item.itemId,
+                quantity: item.quantity
+            }));
+
+            record.QChecked = true;
+            record.QCheckedBy = qcUser;
+            record.QCheckedAt = new Date();
+            if (filePath) {
+                record.filePath = filePath;
+            }
+            if (QCDescription) {
+                record.QCDescription = QCDescription;
+            }
+
+            return await record.save();
+        } catch (error) {
+            throw new Error(`Error performing QC check: ${error.message}`);
+        }
+    }
+
     // Bulk create inventory records
     async bulkCreateInventoryRecords(recordsData) {
         try {

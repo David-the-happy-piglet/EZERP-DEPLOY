@@ -42,6 +42,7 @@ class CustomerDAO {
             return await Customer.find({
                 $or: [
                     { companyName: searchRegex },
+                    { CompanyNickname: searchRegex },
                     { name: searchRegex }
                 ]
             }).sort({ createdAt: -1 });

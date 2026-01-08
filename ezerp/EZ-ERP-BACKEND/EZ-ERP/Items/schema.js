@@ -4,7 +4,10 @@ import mongoose from 'mongoose';
 export const itemType = {
     PRODUCT: 'PRODUCT',
     MATERIAL: 'MATERIAL',
-    SEMI_PRODUCT: 'SEMI_PRODUCT'
+    SEMI_PRODUCT: 'SEMI_PRODUCT',
+    DEFECTIVE_PRODUCT: 'DEFECTIVE_PRODUCT',
+    RESERVED_PRODUCT: 'RESERVED_PRODUCT',
+    OTHER: 'OTHER'
 };
 
 
@@ -14,11 +17,11 @@ const itemSchema = new mongoose.Schema({
         required: true,
         unique: true
     },
-    orderNumber:{
+    designNumber: {
         type: String,
-        ref: 'Order',
-        required: function () { return (this.type === itemType.PRODUCT) || (this.type === itemType.SEMI_PRODUCT); }
+        required: function() { return this.type !== itemType.MATERIAL; }
     },
+
     name: {
         type: String,
         required: true
@@ -28,29 +31,26 @@ const itemSchema = new mongoose.Schema({
         enum: Object.values(itemType),
         required: true
     },
-    price: {
-        type: Number,
-    },
+
     quantity: {
         type: Number,
         required: true
     },
     size: {
         type: String,
-        required: function () { return (this.type === itemType.SEMI_PRODUCT) || (this.type === itemType.PRODUCT ); }
+    
     },
     standard: {
-        type: String,
-        required: function () { return this.type === itemType.PRODUCT; }
+        type: String
     },
     description: {
         type: String,
     },
-    createdAt: {
+    updatedAt: {
         type: Date,
         default: Date.now
     },
-    imagePath: {
+    folderPath: {
         type: String,
     }
 });

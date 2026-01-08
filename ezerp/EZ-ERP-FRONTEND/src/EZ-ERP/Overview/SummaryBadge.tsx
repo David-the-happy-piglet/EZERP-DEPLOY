@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Card, Badge, Spinner, Row, Col } from 'react-bootstrap';
+import { Card, Spinner, Row, Col } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
-import { taskService } from '../services/api';
+import { useNavigate } from 'react-router-dom';
+import { orderService } from '../services/api';
 
-interface TaskSummary {
+interface OrderSummary {
     completedOrders: number;
     inProgressOrders: number;
     totalOrders: number;
@@ -15,8 +16,9 @@ interface SummaryBadgeProps {
 }
 
 export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
+    const navigate = useNavigate();
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
-    const [summary, setSummary] = useState<TaskSummary | null>(null);
+    const [summary, setSummary] = useState<OrderSummary | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -25,11 +27,21 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
 
     useEffect(() => {
         if (canView) {
-            fetchAnnualTaskSummary();
+            fetchAnnualOrderSummary();
         }
     }, [canView]);
 
-    const fetchAnnualTaskSummary = async () => {
+    const handleNavigate = (status?: string) => {
+        if (status === 'IN_PROGRESS') {
+            navigate('/EZERP/Orders?status=IN_PROGRESS');
+        } else if (status) {
+            navigate(`/EZERP/Orders?status=${status}`);
+        } else {
+            navigate('/EZERP/Orders');
+        }
+    };
+
+    const fetchAnnualOrderSummary = async () => {
         try {
             setLoading(true);
             setError(null);
@@ -39,20 +51,22 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
             const startOfYear = new Date(currentYear, 0, 1);
             const endOfYear = new Date(currentYear, 11, 31, 23, 59, 59);
 
-            // Fetch all tasks
-            const response = await taskService.getAll();
-            const allTasks = (response.data as any[]) || [];
+            // Fetch all orders
+            const response = await orderService.getAll();
+            const allOrders = (response.data as any[]) || [];
 
-            // Filter tasks for current year and order-related tasks
-            const yearTasks = allTasks.filter((task: any) => {
-                const taskDate = new Date(task.postDate);
-                return taskDate >= startOfYear && taskDate <= endOfYear && task.orderRelated;
+            // Filter orders for current year
+            const yearOrders = allOrders.filter((order: any) => {
+                const orderDate = new Date(order.createdAt);
+                return orderDate >= startOfYear && orderDate <= endOfYear;
             });
 
             // Calculate summary
-            const completedOrders = yearTasks.filter((task: any) => task.status === 'completed').length;
-            const inProgressOrders = yearTasks.filter((task: any) => task.status === 'in progress').length;
-            const totalOrders = yearTasks.length;
+            const completedOrders = yearOrders.filter((order: any) => order.status === 'COMPLETED').length;
+            const inProgressOrders = yearOrders.filter((order: any) => 
+                order.status !== 'COMPLETED' && order.status !== 'CANCELLED'
+            ).length;
+            const totalOrders = yearOrders.length;
             const completionRate = totalOrders > 0 ? Math.round((completedOrders / totalOrders) * 100) : 0;
 
             setSummary({
@@ -62,8 +76,8 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
                 completionRate
             });
         } catch (err: any) {
-            console.error('Failed to fetch annual task summary:', err);
-            setError('加载年度任务进度失败');
+            console.error('Failed to fetch annual order summary:', err);
+            setError('加载年度订单数据失败');
         } finally {
             setLoading(false);
         }
@@ -78,7 +92,7 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
         return (
             <Card className={`mt-4 ${className}`}>
                 <Card.Header>
-                    <h4>年度任务进度</h4>
+                    <h4>年度订单概览</h4>
                 </Card.Header>
                 <Card.Body className="text-center">
                     <Spinner animation="border" />
@@ -92,7 +106,7 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
         return (
             <Card className={`mt-4 ${className}`}>
                 <Card.Header>
-                    <h4>年度任务进度</h4>
+                    <h4>年度订单概览</h4>
                 </Card.Header>
                 <Card.Body>
                     <div className="alert alert-danger">{error}</div>
@@ -110,15 +124,16 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
     return (
         <Card className={`mt-4 ${className}`}>
             <Card.Header className="d-flex justify-content-between align-items-center">
-                <h4 className="mb-0">年度任务进度 ({currentYear})</h4>
-                <Badge bg="info" className="fs-6">
-                    订单相关任务
-                </Badge>
+                <h4 className="mb-0">年度订单概览 ({currentYear})</h4>
             </Card.Header>
             <Card.Body>
                 <Row className="text-center">
                     <Col md={3} className="mb-3">
-                        <div className="border rounded p-3 h-100">
+                        <div 
+                            className="border rounded p-3 h-100 cursor-pointer hover-shadow transition-all" 
+                            onClick={() => handleNavigate('COMPLETED')}
+                            style={{ cursor: 'pointer' }}
+                        >
                             <h5 className="text-success mb-2">
                                 <span className="me-2">✓</span>
                                 {summary.completedOrders}
@@ -127,7 +142,11 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
                         </div>
                     </Col>
                     <Col md={3} className="mb-3">
-                        <div className="border rounded p-3 h-100">
+                        <div 
+                            className="border rounded p-3 h-100 cursor-pointer hover-shadow transition-all" 
+                            onClick={() => handleNavigate('IN_PROGRESS')}
+                            style={{ cursor: 'pointer' }}
+                        >
                             <h5 className="text-warning mb-2">
                                 <span className="me-2">⏱</span>
                                 {summary.inProgressOrders}
@@ -136,7 +155,11 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
                         </div>
                     </Col>
                     <Col md={3} className="mb-3">
-                        <div className="border rounded p-3 h-100">
+                        <div 
+                            className="border rounded p-3 h-100 cursor-pointer hover-shadow transition-all" 
+                            onClick={() => handleNavigate()}
+                            style={{ cursor: 'pointer' }}
+                        >
                             <h5 className="text-primary mb-2">
                                 <span className="me-2">📋</span>
                                 {summary.totalOrders}
@@ -155,29 +178,11 @@ export default function SummaryBadge({ className = '' }: SummaryBadgeProps) {
                     </Col>
                 </Row>
                 
-                {/* Progress Bar */}
-                <div className="mt-3">
-                    <div className="d-flex justify-content-between align-items-center mb-2">
-                        <span className="text-muted">整体进度</span>
-                        <span className="text-muted">{summary.completionRate}%</span>
-                    </div>
-                    <div className="progress" style={{ height: '8px' }}>
-                        <div 
-                            className="progress-bar bg-success" 
-                            role="progressbar" 
-                            style={{ width: `${summary.completionRate}%` }}
-                            aria-valuenow={summary.completionRate}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                        ></div>
-                    </div>
-                </div>
-
                 {/* Summary Text */}
                 <div className="mt-3 text-center">
                     <p className="text-muted mb-0">
                         <small>
-                            本年度共处理 <strong>{summary.totalOrders}</strong> 个订单相关任务，
+                            本年度共创建 <strong>{summary.totalOrders}</strong> 个订单，
                             其中 <strong className="text-success">{summary.completedOrders}</strong> 个已完成，
                             <strong className="text-warning"> {summary.inProgressOrders}</strong> 个进行中
                         </small>

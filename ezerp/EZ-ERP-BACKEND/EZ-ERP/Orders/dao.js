@@ -21,6 +21,12 @@ class OrderDAO {
                 if (!item.itemId) {
                     throw new Error('Each item must have an itemId');
                 }
+                if (!item.itemName) {
+                    throw new Error('Each item must have an itemName');
+                }
+                if (!item.designNumber) {
+                    throw new Error('Each item must have a 图号');
+                }
                 if (!item.quantity || item.quantity < 1) {
                     throw new Error('Each item must have a valid quantity (>= 1)');
                 }
@@ -32,6 +38,14 @@ class OrderDAO {
             // Validate each item
             const order = new Order({
                 ...orderData,
+                items: orderData.items.map(item => ({
+                    itemId: item.itemId,
+                    itemName: item.itemName,
+                    designNumber: item.designNumber,
+                    quantity: item.quantity,
+                    dispatchedQuantity: item.dispatchedQuantity || 0,
+                    price: item.price
+                })),
                 _id: orderData._id || `ORD-${uuidv4().substring(0, 8)}`,
                 status: orderData.status || OrderStatus.PENDING,
                 paymentStatus: orderData.paymentStatus || PaymentStatus.PENDING,
@@ -47,8 +61,8 @@ class OrderDAO {
     // Add a new item to an existing order and recalculate totalAmount
     async addItemToOrder(orderId, itemData) {
         try {
-            if (!itemData || !itemData.itemId || !itemData.type || !itemData.size || !itemData.standard) {
-                throw new Error('Item itemId, type, size, and standard are required');
+            if (!itemData || !itemData.itemId || !itemData.itemName || !itemData.designNumber) {
+                throw new Error('Item itemId, itemName, and 图号 are required');
             }
             if (itemData.price < 0) {
                 throw new Error('Item price cannot be negative');
@@ -64,9 +78,11 @@ class OrderDAO {
             }
 
             order.items.push({
-                productId: itemData.productId,
-                productName: itemData.productName,
+                itemId: itemData.itemId, // Ensure itemId is saved
+                itemName: itemData.itemName, // Ensure itemName is saved
+                designNumber: itemData.designNumber,
                 quantity: itemData.quantity,
+                dispatchedQuantity: 0,
                 price: itemData.price
             });
 
@@ -84,7 +100,10 @@ class OrderDAO {
     // Get all orders
     async getAllOrders() {
         try {
-            return await Order.find({}).populate('customerId', 'companyName name phone address').sort({ createdAt: -1 });
+            return await Order.find({})
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name')
+                .sort({ createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching orders: ${error.message}`);
         }
@@ -93,7 +112,9 @@ class OrderDAO {
     // Get order by ID
     async getOrderById(id) {
         try {
-            return await Order.findById(id).populate('customerId', 'companyName name phone address');
+            return await Order.findById(id)
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name');
         } catch (error) {
             throw new Error(`Error finding order: ${error.message}`);
         }
@@ -102,7 +123,35 @@ class OrderDAO {
     // Get order by order number
     async getOrderByNumber(orderNumber) {
         try {
-            return await Order.findOne({ orderNumber }).populate('customerId', 'companyName name phone address');
+            // 1. Try exact match first (with provided number, which might be stripped or have spaces)
+            let order = await Order.findOne({ orderNumber })
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name');
+            
+            if (!order) {
+                // 2. If not found, try stripping spaces from the search term
+                const strippedNumber = orderNumber.replace(/\s+/g, '');
+                order = await Order.findOne({ orderNumber: strippedNumber })
+                    .populate('customerId', 'companyName CompanyNickname name phone address')
+                    .populate('items.itemId', 'name');
+            }
+
+            if (!order) {
+                // 3. If still not found, try a regex match that ignores spaces in the database
+                // This handles cases where the database record has spaces but the search term doesn't
+                const strippedSearch = orderNumber.replace(/\s+/g, '');
+                const regexPattern = strippedSearch.split('').map(char => 
+                    char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                ).join('\\s*');
+                
+                order = await Order.findOne({ 
+                    orderNumber: { $regex: new RegExp(`^\\s*${regexPattern}\\s*$`, 'i') } 
+                })
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name');
+            }
+            
+            return order;
         } catch (error) {
             throw new Error(`Error finding order by number: ${error.message}`);
         }
@@ -114,7 +163,10 @@ class OrderDAO {
             if (!Object.values(OrderStatus).includes(status)) {
                 throw new Error('Invalid order status');
             }
-            return await Order.find({ status }).sort({ createdAt: -1 });
+            return await Order.find({ status })
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name')
+                .sort({ createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching orders by status: ${error.message}`);
         }
@@ -126,7 +178,10 @@ class OrderDAO {
             if (!Object.values(PaymentStatus).includes(paymentStatus)) {
                 throw new Error('Invalid payment status');
             }
-            return await Order.find({ paymentStatus }).sort({ createdAt: -1 });
+            return await Order.find({ paymentStatus })
+                .populate('customerId', 'companyName CompanyNickname name phone address')
+                .populate('items.itemId', 'name')
+                .sort({ createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching orders by payment status: ${error.message}`);
         }
@@ -236,6 +291,28 @@ class OrderDAO {
             return order;
         } catch (error) {
             throw new Error(`Error deleting order: ${error.message}`);
+        }
+    }
+
+    // Update dispatched quantity for multiple items in an order
+    async updateDispatchedQuantities(orderId, itemsToUpdate) {
+        try {
+            const order = await Order.findById(orderId);
+            if (!order) throw new Error('Order not found');
+
+            for (const update of itemsToUpdate) {
+                const item = order.items.find(it => it.itemId.toString() === update.itemId.toString());
+                if (item) {
+                    item.dispatchedQuantity = (item.dispatchedQuantity || 0) + update.quantity;
+                }
+            }
+
+            order.markModified('items');
+            order.updatedAt = new Date();
+            await order.save();
+            return order;
+        } catch (error) {
+            throw new Error(`Error updating dispatched quantities: ${error.message}`);
         }
     }
 

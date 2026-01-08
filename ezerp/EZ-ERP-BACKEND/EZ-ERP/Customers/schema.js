@@ -8,23 +8,24 @@ const customerSchema = new mongoose.Schema({
     },
     companyName: {
         type: String,
+        trim: true
+    },
+    CompanyNickname: {
+        type: String,
         required: true,
         trim: true
     },
 
     name: {
         type: String,
-        required: true,
         trim: true
     },
     department: {
         type: String,
-        required: true,
         trim: true
     },
     position: {
         type: String,
-        required: true,
         trim: true
     },
     phone: {
@@ -33,7 +34,6 @@ const customerSchema = new mongoose.Schema({
     },
     address: {
         type: String,
-        required: true,
         trim: true
     },
     createdAt: {

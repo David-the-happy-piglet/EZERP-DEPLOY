@@ -13,6 +13,8 @@ import taskRoutes from './EZ-ERP/Tasks/routes.js';
 import userRoutes from './EZ-ERP/Users/routes.js';
 import itemRoutes from './EZ-ERP/Items/routes.js';
 import inventoryRecordRoutes from './EZ-ERP/InventoryRecord/routes.js';
+import logRoutes from './EZ-ERP/Logs/routes.js';
+import logMiddleware from './EZ-ERP/middleware/logMiddleware.js';
 
 dotenv.config();
 
@@ -86,6 +88,9 @@ const startServer = async () => {
             }
         }));
 
+        // ✅ Log Middleware (after session, before routes)
+        app.use(logMiddleware);
+
         // ✅ 6. Debug middleware
         app.use((req, res, next) => {
             console.log('Session ID:', req.sessionID);
@@ -102,6 +107,7 @@ const startServer = async () => {
         app.use('/api/users', userRoutes);
         app.use('/api/items', itemRoutes);
         app.use('/api/inventory-records', inventoryRecordRoutes);
+        app.use('/api/logs', logRoutes);
 
         // Debug endpoints (enable by setting DEBUG=true)
         if (process.env.DEBUG === 'true') {

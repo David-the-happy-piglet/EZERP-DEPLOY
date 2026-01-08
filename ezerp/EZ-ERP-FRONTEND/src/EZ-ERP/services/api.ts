@@ -80,6 +80,7 @@ export const orderService = {
     getById: (id: string) => api.get(`/orders/${id}`),
     getByNumber: (orderNumber: string) => api.get(`/orders/number/${orderNumber}`),
     getByStatus: (status: string) => api.get(`/orders/status/${status}`),
+    getProcessing: () => api.get('/orders/processing'),
     getByPaymentStatus: (paymentStatus: string) => api.get(`/orders/payment/${paymentStatus}`),
     create: (orderData: {
         orderNumber: string;
@@ -87,13 +88,16 @@ export const orderService = {
         description: string;
         items: Array<{
             itemId: string;
+            itemName: string;
+            designNumber: string;
             quantity: number;
             price: number;
         }>;
         totalAmount: number;
-        status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED';
+        status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED' | 'SHIPPED';
         paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
         shippingAddress: string;
+        receivedDate?: string;
         dueDate: string;
         notes?: string;
         isRework?: boolean;
@@ -107,12 +111,15 @@ export const orderService = {
         description?: string;
         items?: Array<{
             itemId?: string;
+            itemName?: string;
+            designNumber?: string;
             quantity?: number;
             price?: number;
         }>;
         totalAmount?: number;
-        status?: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED';
+        status?: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED' | 'SHIPPED';
         paymentStatus?: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
+        receivedDate?: string;
         dueDate?: string;
         shippingAddress?: string;
         notes?: string;
@@ -121,7 +128,7 @@ export const orderService = {
         reworkOrderNumber?: string;
         orderImage?: string;
     }) => api.put(`/orders/${id}`, orderData),
-    updateStatus: (id: string, status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED') =>
+    updateStatus: (id: string, status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED' | 'SHIPPED') =>
         api.patch(`/orders/${id}/status`, { status }),
     updatePaymentStatus: (id: string, paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED') =>
         api.patch(`/orders/${id}/payment`, { paymentStatus }),
@@ -133,6 +140,13 @@ export const orderService = {
         });
     },
     getImageUrl: (id: string) => api.get(`/orders/image/${id}`),
+    batchImport: (file: File) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        return api.post('/orders/batch-import', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+    },
     delete: (id: string) => api.delete(`/orders/${id}`),
 };
 
@@ -143,6 +157,7 @@ export const customerService = {
     search: (query: string) => api.get(`/customers/search/${query}`),
     create: (customerData: {
         companyName: string;
+        CompanyNickname: string;
         name: string;
         department: string;
         position: string;
@@ -151,6 +166,7 @@ export const customerService = {
     }) => api.post('/customers', customerData),
     update: (id: string, customerData: {
         companyName?: string;
+        CompanyNickname?: string;
         name?: string;
         department?: string;
         position?: string;
@@ -168,22 +184,24 @@ export const messageService = {
     getByType: (messageType: string) => api.get(`/messages/type/${messageType}`),
     getUnread: () => api.get('/messages/unread'),
     create: (messageData: {
-        messageType: 'new order' | 'order status change' | 'order update' | 'others';
+        messageType: 'new order' | 'order status change' | 'order update' | 'others' | 'task related' | 'inventory record' | 'qc check' | 'order dispatch';
         messageTitle: string;
         messageContent: string;
         postedBy: string;
         orderRelated?: boolean;
         orderNumber?: string;
+        readBy?: string[];
     }) => api.post('/messages', messageData),
     update: (id: string, messageData: {
-        messageType?: 'new order' | 'order status change' | 'order update' | 'others';
+        messageType?: 'new order' | 'order status change' | 'order update' | 'others' | 'task related' | 'inventory record' | 'qc check' | 'order dispatch';
         messageTitle?: string;
         messageContent?: string;
         postedBy?: string;
         orderRelated?: boolean;
         orderNumber?: string;
+        readBy?: string[];
     }) => api.put(`/messages/${id}`, messageData),
-    markAsRead: (id: string) => api.put(`/messages/${id}/read`),
+    markAsRead: (id: string, username?: string) => api.put(`/messages/${id}/read`, { username }),
     delete: (id: string) => api.delete(`/messages/${id}`),
 };
 
@@ -230,6 +248,7 @@ export const itemService = {
         name: string;
         type: string;
         quantity: number;
+        designNumber?: string;
         price?: number;
         size?: string;
         standard?: string;
@@ -240,12 +259,14 @@ export const itemService = {
         name?: string;
         type?: string;
         quantity?: number;
+        designNumber?: string;
         price?: number;
         size?: string;
         standard?: string;
         description?: string;
     }) => api.put(`/items/${id}`, itemData),
     updateQuantity: (id: string, quantity: number) => api.patch(`/items/${id}/quantity`, { quantity }),
+    getFiles: (id: string) => api.get<{ name: string; path: string }[]>(`/items/${id}/files`),
     uploadImage: (id: string, file: File) => {
         const formData = new FormData();
         formData.append('file', file);
@@ -273,6 +294,7 @@ export const inventoryRecordService = {
         type: 'in' | 'out';
         byUser: string;
         description?: string;
+        orderId?: string;
     }) => api.post('/inventory-records', recordData),
     update: (id: string, recordData: {
         quantity?: number;
@@ -282,6 +304,20 @@ export const inventoryRecordService = {
         signedBy?: string;
     }) => api.put(`/inventory-records/${id}`, recordData),
     sign: (id: string, signedBy: string) => api.patch(`/inventory-records/${id}/sign`, { signedBy }),
+    qcCheck: (id: string, qcData: {
+        qcUser: string;
+        items: Array<{ itemId: string; quantity: number }>;
+        rejectedItems?: Array<{ itemName: string; designNumber: string; rejectedQuantity: number; reason: string }>;
+        description?: string;
+        filePath?: string;
+    }) => api.patch(`/inventory-records/${id}/qc-check`, qcData),
+    uploadQCReport: (id: string, file: File) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        return api.post(`/inventory-records/${id}/upload-qc-report`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+    },
     delete: (id: string) => api.delete(`/inventory-records/${id}`),
 };
 

@@ -9,7 +9,7 @@ class MessageDAO {
                 ...messageData,
                 _id: messageData._id || `MSG-${uuidv4().substring(0, 8)}`,
                 postDate: messageData.postDate || new Date(),
-                read: messageData.read || false
+                readBy: messageData.readBy || []
             });
             return await message.save();
         } catch (error) {
@@ -47,10 +47,10 @@ class MessageDAO {
         }
     }
 
-    // Get unread messages
-    async getUnreadMessages() {
+    // Get unread messages for a user
+    async getUnreadMessages(username) {
         try {
-            return await Message.find({ read: false }).sort({ postDate: -1 });
+            return await Message.find({ readBy: { $ne: username } }).sort({ postDate: -1 });
         } catch (error) {
             throw new Error(`Error fetching unread messages: ${error.message}`);
         }
@@ -70,12 +70,12 @@ class MessageDAO {
         }
     }
 
-    // Mark message as read
-    async markMessageAsRead(id) {
+    // Mark message as read by a user
+    async markMessageAsRead(id, username) {
         try {
             const message = await Message.findByIdAndUpdate(
                 id,
-                { read: true },
+                { $addToSet: { readBy: username } },
                 { new: true }
             );
             return message;

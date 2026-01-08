@@ -5,11 +5,11 @@ const router = express.Router();
 
 // Middleware to validate customer data
 const validateCustomerData = (req, res, next) => {
-    const { companyName, name, department, position, phone, address } = req.body;
+    const { companyName, CompanyNickname, name, department, position, phone, address } = req.body;
 
     // Required fields validation based on schema
-    if (!companyName || !name || !department || !position) {
-        return res.status(400).json({ error: 'Company name, contact name, department, and position are required' });
+    if (!companyName || !CompanyNickname || !name || !department || !position) {
+        return res.status(400).json({ error: 'Company name, nickname, contact name, department, and position are required' });
     }
 
     // Phone format validation if provided

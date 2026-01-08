@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { Card, Button, Form, Alert, Spinner, Table, Container, Modal, Row, Col } from 'react-bootstrap';
+import { useState, useEffect, ChangeEvent } from 'react';
+import { Card, Button, Form, Alert, Spinner, Table, Container } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { inventoryRecordService, itemService, messageService } from '../services/api';
 
@@ -18,7 +18,8 @@ interface Item {
     description?: string;
     orderNumber?: string;
     price?: number;
-    imagePath?: string;
+    folderPath?: string;
+    designNumber?: string;
 }
 
 interface InventoryItem {
@@ -29,34 +30,41 @@ interface InventoryItem {
 export default function InventoryChange({ type, onBack }: InventoryChangeProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [items, setItems] = useState<Item[]>([]);
+    const [filteredAvailableItems, setFilteredAvailableItems] = useState<Item[]>([]);
+    const [itemSearchTerm, setItemSearchTerm] = useState('');
     const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
     const [description, setDescription] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
 
-    // For add item modal
-    const [showAddItemModal, setShowAddItemModal] = useState(false);
-    const [newItem, setNewItem] = useState({
-        name: '',
-        type: 'MATERIAL',
-        quantity: 1,
-        size: '',
-        standard: '',
-        description: '',
-        price: 0,
-        orderNumber: ''
-    });
-
     useEffect(() => {
         fetchItems();
     }, []);
+
+    useEffect(() => {
+        if (itemSearchTerm.trim() === '') {
+            setFilteredAvailableItems([]);
+        } else {
+            const term = itemSearchTerm.toLowerCase();
+            const filtered = items.filter((item: Item) => 
+                (item.name || '').toLowerCase().includes(term) ||
+                (item.designNumber || '').toLowerCase().includes(term) ||
+                (item.description || '').toLowerCase().includes(term)
+            );
+            setFilteredAvailableItems(filtered.slice(0, 10)); // Limit to top 10 results for performance/UI
+        }
+    }, [itemSearchTerm, items]);
 
     const fetchItems = async () => {
         try {
             setLoading(true);
             const response = await itemService.getAll();
-            setItems((response.data as Item[]) || []);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const responseData = response.data as any;
+            // Check if the response is wrapped in { success: true, data: [...] }
+            const items = Array.isArray(responseData) ? responseData : (responseData.data || []);
+            setItems(items as Item[]);
         } catch (err: any) {
             console.error('Failed to fetch items:', err);
             setError('加载物品列表失败');
@@ -65,8 +73,14 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
         }
     };
 
-    const addInventoryItem = () => {
-        setInventoryItems([...inventoryItems, { itemId: '', quantity: 1 }]);
+    const addInventoryItem = (item: Item) => {
+        // Check if already added
+        if (inventoryItems.some((ii: InventoryItem) => ii.itemId === item._id)) {
+            alert('该物品已在清单中');
+            return;
+        }
+        setInventoryItems([...inventoryItems, { itemId: item._id, quantity: 1 }]);
+        setItemSearchTerm(''); // Clear search after adding
     };
 
     const removeInventoryItem = (index: number) => {
@@ -114,7 +128,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
 
             // Create message notification
             const messageData = {
-                messageType: 'others' as const,
+                messageType: 'inventory record' as const,
                 messageTitle: `${currentUser.username} 进行了${type === 'in' ? '入库' : '出库'}操作`,
                 messageContent: `操作包含 ${inventoryItems.length} 个物品${description ? `，备注：${description}` : ''}`,
                 postedBy: currentUser.username
@@ -154,74 +168,22 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
         return false;
     };
 
-    const handleAddNewItem = async () => {
-        try {
-            setLoading(true);
-            setError(null);
-
-            // Validate required fields based on item type
-            if (!newItem.name || !newItem.type) {
-                setError('物品名称和类型为必填项');
-                return;
-            }
-
-            if ((newItem.type === 'PRODUCT' || newItem.type === 'SEMI_PRODUCT') && !newItem.size) {
-                setError('产品和半成品必须填写尺寸');
-                return;
-            }
-
-            if (newItem.type === 'PRODUCT' && !newItem.standard) {
-                setError('产品必须填写标准');
-                return;
-            }
-
-            if ((newItem.type === 'PRODUCT' || newItem.type === 'SEMI_PRODUCT') && !newItem.orderNumber) {
-                setError('产品和半成品必须填写订单号');
-                return;
-            }
-
-            const itemData = {
-                name: newItem.name,
-                type: newItem.type,
-                quantity: newItem.quantity,
-                price: newItem.price || undefined,
-                description: newItem.description || undefined,
-                orderNumber: newItem.orderNumber || undefined,
-                size: newItem.size || undefined,
-                standard: newItem.standard || undefined
-            };
-
-            const response = await itemService.create(itemData);
-            const createdItem = response.data as Item;
-
-            // Add the new item to inventory items
-            setInventoryItems([...inventoryItems, { 
-                itemId: createdItem._id, 
-                quantity: newItem.quantity 
-            }]);
-
-            // Refresh items list
-            await fetchItems();
-
-            // Reset form and close modal
-            setNewItem({
-                name: '',
-                type: 'MATERIAL',
-                quantity: 1,
-                size: '',
-                standard: '',
-                description: '',
-                price: 0,
-                orderNumber: ''
-            });
-            setShowAddItemModal(false);
-            setSuccess('新物品已创建并添加到库存清单');
-
-        } catch (err: any) {
-            console.error('Failed to create item:', err);
-            setError('创建物品失败，请重试');
-        } finally {
-            setLoading(false);
+    const getItemTypeDisplay = (type: string) => {
+        switch (type) {
+            case 'PRODUCT':
+                return '产品';
+            case 'MATERIAL':
+                return '原料';
+            case 'SEMI_PRODUCT':
+                return '半成品';
+            case 'DEFECTIVE_PRODUCT':
+                return '不合格品';
+            case 'RESERVED_PRODUCT':
+                return '备品';
+            case 'OTHER':
+                return '其他';
+            default:
+                return type;
         }
     };
 
@@ -239,7 +201,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
     }
 
     return (
-        <Container className="mt-4">
+        <Container fluid className="mt-4 px-4">
             <Card>
                 <Card.Header className="d-flex justify-content-between align-items-center">
                     <h3 className="mb-0">
@@ -255,64 +217,94 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
 
                     {/* Items Selection */}
                     <div className="mb-4">
+                        <div className="mb-3">
+                            <h5>添加物品</h5>
+                            <Form.Group className="mb-2">
+                                <Form.Control
+                                    type="text"
+                                    placeholder="输入图号或产品名称搜索..."
+                                    value={itemSearchTerm}
+                                    onChange={(e) => setItemSearchTerm(e.target.value)}
+                                />
+                            </Form.Group>
+                            
+                            {/* Search Results */}
+                            {filteredAvailableItems.length > 0 && (
+                                <Card className="border shadow-sm mb-3">
+                                    <Table hover size="sm" className="mb-0">
+                                        <thead className="table-light">
+                                            <tr>
+                                                <th>图号</th>
+                                                <th>名称</th>
+                                                <th>类型</th>
+                                                <th>备注</th>
+                                                <th>操作</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filteredAvailableItems.map((item: Item) => (
+                                                <tr key={item._id}>
+                                                    <td>{item.designNumber || '-'}</td>
+                                                    <td>{item.name}</td>
+                                                    <td>{getItemTypeDisplay(item.type)}</td>
+                                                    <td className="text-muted small" style={{ maxWidth: '200px' }}>
+                                                        {item.description || '-'}
+                                                    </td>
+                                                    <td>
+                                                        <Button 
+                                                            variant="primary" 
+                                                            size="sm" 
+                                                            onClick={() => addInventoryItem(item)}
+                                                        >
+                                                            添加
+                                                        </Button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </Table>
+                                </Card>
+                            )}
+                        </div>
+
                         <div className="d-flex justify-content-between align-items-center mb-3">
                             <h5>物品清单</h5>
-                            <div>
-                                <Button variant="outline-primary" onClick={addInventoryItem} className="me-2">
-                                    添加现有物品
-                                </Button>
-                                {type === 'in' && (
-                                    <Button variant="outline-success" onClick={() => setShowAddItemModal(true)}>
-                                        创建新物品
-                                    </Button>
-                                )}
-                            </div>
                         </div>
 
                         {inventoryItems.length === 0 ? (
                             <Alert variant="info">
-                                请点击"添加物品"按钮开始添加物品
+                                请在上方输入搜索并添加物品
                             </Alert>
                         ) : (
                             <Table striped bordered hover>
                                 <thead>
                                     <tr>
-                                        <th>物品</th>
+                                        <th>图号</th>
+                                        <th>名称</th>
                                         <th>当前库存</th>
                                         <th>{type === 'in' ? '入库数量' : '出库数量'}</th>
                                         <th>操作</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {inventoryItems.map((item, index) => (
+                                    {inventoryItems.map((invItem: InventoryItem, index: number) => {
+                                        const itemData = items.find((i: Item) => i._id === invItem.itemId);
+                                        return (
                                         <tr key={index}>
+                                                <td>{itemData?.designNumber || '-'}</td>
+                                                <td>{itemData?.name || '加载中...'}</td>
                                             <td>
-                                                <Form.Select
-                                                    value={item.itemId}
-                                                    onChange={(e) => updateInventoryItem(index, 'itemId', e.target.value)}
-                                                >
-                                                    <option value="">选择物品</option>
-                                                    {items.map(itemOption => (
-                                                        <option key={itemOption._id} value={itemOption._id}>
-                                                            {itemOption.name} ({itemOption.type})
-                                                            {itemOption.size && ` - ${itemOption.size}`}
-                                                            {itemOption.standard && ` - ${itemOption.standard}`}
-                                                        </option>
-                                                    ))}
-                                                </Form.Select>
-                                            </td>
-                                            <td>
-                                                {item.itemId ? getItemCurrentStock(item.itemId) : '-'}
+                                                    {invItem.itemId ? getItemCurrentStock(invItem.itemId) : '-'}
                                             </td>
                                             <td>
                                                 <Form.Control
                                                     type="number"
                                                     min="1"
-                                                    value={item.quantity}
-                                                    onChange={(e) => updateInventoryItem(index, 'quantity', parseInt(e.target.value) || 1)}
-                                                    className={isOutOfStock(item.itemId, item.quantity) ? 'border-danger' : ''}
+                                                        value={invItem.quantity}
+                                                        onChange={(e: ChangeEvent<HTMLInputElement>) => updateInventoryItem(index, 'quantity', parseInt(e.target.value) || 1)}
+                                                        className={isOutOfStock(invItem.itemId, invItem.quantity) ? 'border-danger' : ''}
                                                 />
-                                                {isOutOfStock(item.itemId, item.quantity) && (
+                                                    {isOutOfStock(invItem.itemId, invItem.quantity) && (
                                                     <small className="text-danger d-block">
                                                         库存不足！
                                                     </small>
@@ -328,7 +320,8 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                                 </Button>
                                             </td>
                                         </tr>
-                                    ))}
+                                        );
+                                    })}
                                 </tbody>
                             </Table>
                         )}
@@ -370,124 +363,6 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                     </div>
                 </Card.Body>
             </Card>
-
-            {/* Add New Item Modal */}
-            <Modal show={showAddItemModal} onHide={() => setShowAddItemModal(false)} size="lg">
-                <Modal.Header closeButton>
-                    <Modal.Title>创建新物品</Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    <Form>
-                        <Row>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>物品名称 *</Form.Label>
-                                    <Form.Control
-                                        type="text"
-                                        value={newItem.name}
-                                        onChange={(e) => setNewItem({ ...newItem, name: e.target.value })}
-                                        placeholder="请输入物品名称"
-                                        required
-                                    />
-                                </Form.Group>
-                            </Col>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>物品类型 *</Form.Label>
-                                    <Form.Select
-                                        value={newItem.type}
-                                        onChange={(e) => setNewItem({ ...newItem, type: e.target.value })}
-                                        required
-                                    >
-                                        <option value="MATERIAL">原材料</option>
-                                        <option value="SEMI_PRODUCT">半成品</option>
-                                        <option value="PRODUCT">产品</option>
-                                    </Form.Select>
-                                </Form.Group>
-                            </Col>
-                        </Row>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>初始库存数量 *</Form.Label>
-                            <Form.Control
-                                type="number"
-                                min="1"
-                                value={newItem.quantity}
-                                onChange={(e) => setNewItem({ ...newItem, quantity: parseInt(e.target.value) || 1 })}
-                                required
-                            />
-                        </Form.Group>
-
-                        {(newItem.type === 'PRODUCT' || newItem.type === 'SEMI_PRODUCT') && (
-                            <Row>
-                                <Col md={6}>
-                                    <Form.Group className="mb-3">
-                                        <Form.Label>尺寸 *</Form.Label>
-                                        <Form.Control
-                                            type="text"
-                                            value={newItem.size}
-                                            onChange={(e) => setNewItem({ ...newItem, size: e.target.value })}
-                                            placeholder="请输入尺寸"
-                                            required
-                                        />
-                                    </Form.Group>
-                                </Col>
-                                <Col md={6}>
-                                    <Form.Group className="mb-3">
-                                        <Form.Label>订单号 *</Form.Label>
-                                        <Form.Control
-                                            type="text"
-                                            value={newItem.orderNumber}
-                                            onChange={(e) => setNewItem({ ...newItem, orderNumber: e.target.value })}
-                                            placeholder="请输入订单号"
-                                            required
-                                        />
-                                    </Form.Group>
-                                </Col>
-                            </Row>
-                        )}
-
-                        {newItem.type === 'PRODUCT' && (
-                            <Form.Group className="mb-3">
-                                <Form.Label>标准 *</Form.Label>
-                                <Form.Control
-                                    type="text"
-                                    value={newItem.standard}
-                                    onChange={(e) => setNewItem({ ...newItem, standard: e.target.value })}
-                                    placeholder="请输入标准"
-                                    required
-                                />
-                            </Form.Group>
-                        )}
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>描述</Form.Label>
-                            <Form.Control
-                                as="textarea"
-                                rows={3}
-                                value={newItem.description}
-                                onChange={(e) => setNewItem({ ...newItem, description: e.target.value })}
-                                placeholder="请输入物品描述（可选）"
-                            />
-                        </Form.Group>
-                    </Form>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button variant="secondary" onClick={() => setShowAddItemModal(false)}>
-                        取消
-                    </Button>
-                    <Button variant="success" onClick={handleAddNewItem} disabled={loading}>
-                        {loading ? (
-                            <>
-                                <Spinner animation="border" size="sm" className="me-2" />
-                                创建中...
-                            </>
-                        ) : (
-                            '创建物品'
-                        )}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
         </Container>
     );
 }

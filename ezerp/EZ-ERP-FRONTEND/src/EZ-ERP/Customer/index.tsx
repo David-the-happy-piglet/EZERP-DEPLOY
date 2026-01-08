@@ -31,6 +31,7 @@ export default function Customer() {
         } else {
             const filtered = customers.filter((customer: Customer) =>
                 customer.companyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                customer.CompanyNickname.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 customer.name.toLowerCase().includes(searchTerm.toLowerCase())
             );
             setFilteredCustomers(filtered);
@@ -67,6 +68,7 @@ export default function Customer() {
 
     const handleSubmitForm = async (payload: {
         companyName: string;
+        CompanyNickname: string;
         name: string;
         department: string;
         position: string;

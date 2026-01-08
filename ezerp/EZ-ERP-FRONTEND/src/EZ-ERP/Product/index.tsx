@@ -1,0 +1,605 @@
+import { useState, useEffect, ChangeEvent } from 'react';
+import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Form, Modal } from 'react-bootstrap';
+import { useSelector } from 'react-redux';
+import { itemService } from '../services/api';
+import type { Item } from '../types';
+import AddItemStatusModal from './AddItemStatusModal';
+
+type SortField = 'designNumber' | 'name' | 'type' | 'quantity' | 'createdAt';
+type SortDirection = 'asc' | 'desc';
+
+export default function ProductManagement() {
+    const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
+    const [items, setItems] = useState<Item[]>([]);
+    const [filteredItems, setFilteredItems] = useState<Item[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [typeFilter, setTypeFilter] = useState('');
+    const [sortField, setSortField] = useState<SortField>('createdAt');
+    const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+
+    // Modal states
+    const [showModal, setShowModal] = useState(false);
+    const [showStatusModal, setShowStatusModal] = useState(false);
+    const [showFilesModal, setShowFilesModal] = useState(false);
+    const [selectedItemFiles, setSelectedItemFiles] = useState<{name: string, path: string}[]>([]);
+    const [filesLoading, setFilesLoading] = useState(false);
+    const [editingItem, setEditingItem] = useState<Item | null>(null);
+    const [formData, setFormData] = useState({
+        name: '',
+        type: 'PRODUCT' as Item['type'],
+        designNumber: '',
+        size: '',
+        standard: '',
+        description: '',
+        quantity: 0 // Default to 0 for new items
+    });
+    const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    const [deleteLoading, setDeleteLoading] = useState<string | null>(null); // Item ID being deleted
+
+    // Check permissions for modification
+    const canManageItems = currentUser && ['ADMIN', 'PMANAGER', 'INVENTORY', 'MKT'].includes(currentUser.role);
+
+    useEffect(() => {
+        fetchItems();
+    }, []);
+
+    useEffect(() => {
+        filterAndSortItems();
+    }, [items, searchTerm, typeFilter, sortField, sortDirection]);
+
+    const fetchItems = async () => {
+        try {
+            setLoading(true);
+            const response = await itemService.getAll();
+            setItems((response.data as Item[]) || []);
+        } catch (err: any) {
+            console.error('Failed to fetch items:', err);
+            setError('加载物品数据失败');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const filterAndSortItems = () => {
+        let filtered = [...items];
+
+        if (searchTerm) {
+            filtered = filtered.filter(item =>
+                item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                item._id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                (item.description && item.description.toLowerCase().includes(searchTerm.toLowerCase()))
+            );
+        }
+
+        if (typeFilter) {
+            filtered = filtered.filter(item => item.type === typeFilter);
+        }
+
+        filtered.sort((a, b) => {
+            let aValue: any, bValue: any;
+
+            switch (sortField) {
+                case 'designNumber':
+                    aValue = (a.designNumber || '').toLowerCase();
+                    bValue = (b.designNumber || '').toLowerCase();
+                    break;
+                case 'name':
+                    aValue = a.name.toLowerCase();
+                    bValue = b.name.toLowerCase();
+                    break;
+                case 'type':
+                    aValue = a.type;
+                    bValue = b.type;
+                    break;
+                case 'quantity':
+                    aValue = a.quantity;
+                    bValue = b.quantity;
+                    break;
+                case 'createdAt':
+                    aValue = new Date(a.createdAt || 0).getTime();
+                    bValue = new Date(b.createdAt || 0).getTime();
+                    break;
+                default:
+                    return 0;
+            }
+
+            if (aValue < bValue) return sortDirection === 'asc' ? -1 : 1;
+            if (aValue > bValue) return sortDirection === 'asc' ? 1 : -1;
+            return 0;
+        });
+
+        setFilteredItems(filtered);
+    };
+
+    const handleViewFiles = async (item: Item) => {
+        setEditingItem(item);
+        setFilesLoading(true);
+        setShowFilesModal(true);
+        try {
+            const response = await itemService.getFiles(item._id);
+            setSelectedItemFiles(response.data as { name: string; path: string }[]);
+        } catch (err) {
+            console.error('Failed to fetch item files:', err);
+            alert('加载文件列表失败');
+        } finally {
+            setFilesLoading(false);
+        }
+    };
+
+    const handleSort = (field: SortField) => {
+        if (sortField === field) {
+            setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
+        } else {
+            setSortField(field);
+            setSortDirection('asc');
+        }
+    };
+
+    const getSortIcon = (field: SortField) => {
+        if (sortField !== field) return null;
+        return sortDirection === 'asc' ? ' ↑' : ' ↓';
+    };
+
+    const handleCreate = () => {
+        setEditingItem(null);
+        setFormData({
+            name: '',
+            type: 'PRODUCT',
+            designNumber: '',
+            size: '',
+            standard: '',
+            description: '',
+            quantity: 0 // Default to 0 for new items
+        });
+        setSelectedImageFile(null);
+        setImagePreview(null);
+        setShowModal(true);
+    };
+
+    const handleEdit = (item: Item) => {
+        setEditingItem(item);
+        setFormData({
+            name: item.name,
+            type: item.type,
+            designNumber: item.designNumber || '',
+            size: item.size || '',
+            standard: item.standard || '',
+            description: item.description || '',
+            quantity: item.quantity
+        });
+        setImagePreview(item.folderPath ? (item.folderPath.startsWith('http') ? item.folderPath : `/files/${item.folderPath}`) : null);
+        setSelectedImageFile(null);
+        setShowModal(true);
+    };
+
+    const handleDelete = async (item: Item) => {
+        if (item.quantity > 0) {
+            alert('无法删除：该物品库存数量大于0。请先进行出库操作将库存清零。');
+            return;
+        }
+
+        if (!window.confirm(`确定要删除物品 "${item.name}" 吗？此操作无法撤销。`)) {
+            return;
+        }
+
+        try {
+            setDeleteLoading(item._id);
+            await itemService.delete(item._id);
+            // Optimistic update
+            setItems(prev => prev.filter(i => i._id !== item._id));
+            setDeleteLoading(null);
+        } catch (err: any) {
+            console.error('Delete failed:', err);
+            alert(err.response?.data?.message || '删除失败');
+            setDeleteLoading(null);
+        }
+    };
+
+    const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            setSelectedImageFile(file);
+            setImagePreview(URL.createObjectURL(file));
+        }
+    };
+
+    const handleSubmit = async () => {
+        if (!formData.name || !formData.type) {
+            alert('请填写名称和类型');
+            return;
+        }
+
+        setSubmitting(true);
+        try {
+            let savedItem: Item;
+            if (editingItem) {
+                // Update
+                const response = await itemService.update(editingItem._id, {
+                    name: formData.name,
+                    type: formData.type,
+                    designNumber: formData.designNumber,
+                    size: formData.size,
+                    standard: formData.standard,
+                    description: formData.description
+                    // Note: quantity is not updated here to prevent bypassing inventory records
+                });
+                savedItem = response.data as Item;
+            } else {
+                // Create
+                const response = await itemService.create({
+                    name: formData.name,
+                    type: formData.type,
+                    designNumber: formData.designNumber,
+                    quantity: 0, // Always 0 for new items
+                    size: formData.size,
+                    standard: formData.standard,
+                    description: formData.description
+                });
+                savedItem = response.data as Item;
+            }
+
+            // Upload image if selected
+            if (selectedImageFile && savedItem._id) {
+                await itemService.uploadImage(savedItem._id, selectedImageFile);
+                // Refresh item to get image path
+                const updatedResponse = await itemService.getById(savedItem._id);
+                savedItem = updatedResponse.data as Item;
+            }
+
+            // Update list
+            if (editingItem) {
+                setItems(prev => prev.map(i => i._id === savedItem._id ? savedItem : i));
+            } else {
+                setItems(prev => [savedItem, ...prev]);
+            }
+
+            setShowModal(false);
+        } catch (err: any) {
+            console.error('Operation failed:', err);
+            alert(err.response?.data?.message || '操作失败');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const getTypeBadge = (type: string) => {
+        switch (type) {
+            case 'PRODUCT':
+                return <Badge bg="success">产品</Badge>;
+            case 'MATERIAL':
+                return <Badge bg="primary">原料</Badge>;
+            case 'SEMI_PRODUCT':
+                return <Badge bg="warning">半成品</Badge>;
+            case 'DEFECTIVE_PRODUCT':
+                return <Badge bg="danger">不合格品</Badge>;
+            case 'RESERVED_PRODUCT':
+                return <Badge bg="secondary">备品</Badge>;
+            case 'OTHER':
+                return <Badge bg="info">其他</Badge>;
+            default:
+                return <Badge bg="secondary">{type}</Badge>;
+        }
+    };
+
+    const getQuantityBadge = (quantity: number) => {
+        if (quantity === 0) {
+            return <Badge bg="danger">缺货 (0)</Badge>;
+        } else if (quantity < 10) {
+            return <Badge bg="warning">库存不足 ({quantity})</Badge>;
+        } else {
+            return <Badge bg="success">{quantity}</Badge>;
+        }
+    };
+
+    return (
+        <Container fluid className="mt-4 px-4">
+            <Card>
+                <Card.Header className="d-flex justify-content-between align-items-center">
+                    <h3 className="mb-0">📁 物品管理</h3>
+                    <div className="d-flex gap-2">
+                        {canManageItems && (
+                            <>
+                                <Button variant="outline-primary" onClick={() => setShowStatusModal(true)}>
+                                    添加已有产品状态
+                                </Button>
+                                <Button variant="success" onClick={handleCreate}>
+                                + 新建物品
+                            </Button>
+                            </>
+                        )}
+                    </div>
+                </Card.Header>
+                <Card.Body>
+                    {error && <Alert variant="danger" onClose={() => setError(null)} dismissible>{error}</Alert>}
+                    
+                    {/* Filters */}
+                    <Row className="mb-4">
+                        <Col md={6}>
+                            <Form.Group>
+                                <Form.Control
+                                    type="text"
+                                    placeholder="搜索物品名称、ID..."
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                />
+                            </Form.Group>
+                        </Col>
+                        <Col md={6}>
+                            <Form.Select
+                                value={typeFilter}
+                                onChange={(e) => setTypeFilter(e.target.value)}
+                            >
+                                <option value="">所有类型</option>
+                                <option value="PRODUCT">产品</option>
+                                <option value="MATERIAL">原料</option>
+                                <option value="SEMI_PRODUCT">半成品</option>
+                                <option value="DEFECTIVE_PRODUCT">不合格品</option>
+                                <option value="RESERVED_PRODUCT">备品</option>
+                                <option value="OTHER">其他</option>
+                            </Form.Select>
+                        </Col>
+                    </Row>
+
+                    {loading ? (
+                        <div className="text-center py-4">
+                            <Spinner animation="border" />
+                        </div>
+                    ) : (
+                        <Table striped bordered hover responsive>
+                            <thead>
+                                <tr>
+                                    <th onClick={() => handleSort('designNumber')} style={{ cursor: 'pointer' }}>
+                                        图号{getSortIcon('designNumber')}
+                                    </th>
+                                    <th onClick={() => handleSort('name')} style={{ cursor: 'pointer' }}>
+                                        名称{getSortIcon('name')}
+                                    </th>
+                                    <th onClick={() => handleSort('type')} style={{ cursor: 'pointer' }}>
+                                        类型{getSortIcon('type')}
+                                    </th>
+                                    <th onClick={() => handleSort('quantity')} style={{ cursor: 'pointer' }}>
+                                        库存{getSortIcon('quantity')}
+                                    </th>
+                                    <th>规格/标准</th>
+                                    <th>备注</th>
+                                    <th>图纸</th>
+                                    {canManageItems && <th>操作</th>}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filteredItems.map(item => (
+                                    <tr key={item._id}>
+                                        <td>{item.designNumber || '-'}</td>
+                                        <td>
+                                            <div><strong>{item.name}</strong></div>
+                                        </td>
+                                        <td>{getTypeBadge(item.type)}</td>
+                                        <td>{getQuantityBadge(item.quantity)}</td>
+                                        <td>
+                                            {item.size && <div>📏 {item.size}</div>}
+                                            {item.standard && <div>🏷️ {item.standard}</div>}
+                                        </td>
+                                        <td className="text-muted small" style={{ maxWidth: '250px' }}>
+                                            {item.description || '-'}
+                                        </td>
+                                        <td>
+                                            <div className="d-flex flex-column gap-1">
+                                                {item.folderPath ? (
+                                                    <Button 
+                                                        variant="link" 
+                                                        size="sm" 
+                                                        className="p-0 text-start"
+                                                        onClick={() => handleViewFiles(item)}
+                                                    >
+                                                        查看所有文件
+                                                    </Button>
+                                                ) : '-'}
+                                            </div>
+                                        </td>
+                                        {canManageItems && (
+                                            <td>
+                                                <Button
+                                                    variant="outline-primary"
+                                                    size="sm"
+                                                    className="me-2"
+                                                    onClick={() => handleEdit(item)}
+                                                >
+                                                    编辑
+                                                </Button>
+                                                <Button
+                                                    variant="outline-danger"
+                                                    size="sm"
+                                                    onClick={() => handleDelete(item)}
+                                                    disabled={deleteLoading === item._id}
+                                                >
+                                                    {deleteLoading === item._id ? '删除中...' : '删除'}
+                                                </Button>
+                                            </td>
+                                        )}
+                                    </tr>
+                                ))}
+                                {filteredItems.length === 0 && (
+                                    <tr>
+                                        <td colSpan={canManageItems ? 8 : 7} className="text-center">暂无数据</td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </Table>
+                    )}
+                </Card.Body>
+            </Card>
+
+            {/* Create/Edit Modal */}
+            <Modal show={showModal} onHide={() => setShowModal(false)} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>{editingItem ? '编辑物品' : '新建物品'}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    <Form>
+                        <Row>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>图号 {formData.type !== 'MATERIAL' ? '*' : ''}</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={formData.designNumber}
+                                        onChange={(e) => setFormData({ ...formData, designNumber: e.target.value })}
+                                        placeholder="输入图号"
+                                        required={formData.type !== 'MATERIAL'}
+                                    />
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>名称 *</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={formData.name}
+                                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                                    />
+                                </Form.Group>
+                            </Col>
+                        </Row>
+                        <Row>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>类型 *</Form.Label>
+                                    <Form.Select
+                                        value={formData.type}
+                                        onChange={(e) => setFormData({ ...formData, type: e.target.value as Item['type'] })}
+                                    >
+                                        <option value="PRODUCT">产品</option>
+                                        <option value="MATERIAL">原料</option>
+                                        <option value="SEMI_PRODUCT">半成品</option>
+                                        <option value="DEFECTIVE_PRODUCT">不合格品</option>
+                                        <option value="RESERVED_PRODUCT">备品</option>
+                                        <option value="OTHER">其他</option>
+                                    </Form.Select>
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>尺寸</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={formData.size}
+                                        onChange={(e) => setFormData({ ...formData, size: e.target.value })}
+                                    />
+                                </Form.Group>
+                            </Col>
+                        </Row>
+                        <Row>
+                            <Col md={12}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>标准</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={formData.standard}
+                                        onChange={(e) => setFormData({ ...formData, standard: e.target.value })}
+                                    />
+                                </Form.Group>
+                            </Col>
+                        </Row>
+                        <Form.Group className="mb-3">
+                            <Form.Label>描述</Form.Label>
+                            <Form.Control
+                                as="textarea"
+                                rows={3}
+                                value={formData.description}
+                                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                            />
+                        </Form.Group>
+                        <Form.Group className="mb-3">
+                            <Form.Label>图片/图纸</Form.Label>
+                            <Form.Control
+                                type="file"
+                                accept="image/*,.pdf"
+                                onChange={handleImageSelect}
+                            />
+                            {imagePreview && (
+                                <div className="mt-2">
+                                    {selectedImageFile?.type === 'application/pdf' || (editingItem?.folderPath?.toLowerCase().endsWith('.pdf')) ? (
+                                        <div className="p-2 border rounded bg-light text-center">
+                                            📄 {selectedImageFile?.name || editingItem?.folderPath?.split('/').pop()}
+                                        </div>
+                                    ) : (
+                                        <img src={imagePreview} alt="Preview" style={{ maxWidth: '150px', maxHeight: '150px', objectFit: 'contain' }} />
+                                    )}
+                                </div>
+                            )}
+                        </Form.Group>
+                    </Form>
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="secondary" onClick={() => setShowModal(false)}>
+                        取消
+                    </Button>
+                    <Button variant="primary" onClick={handleSubmit} disabled={submitting}>
+                        {submitting ? '保存中...' : '保存'}
+                    </Button>
+                </Modal.Footer>
+            </Modal>
+
+            <AddItemStatusModal
+                show={showStatusModal}
+                onClose={() => setShowStatusModal(false)}
+                existingItems={items}
+                onSuccess={(newItem: Item) => setItems((prev: Item[]) => [newItem, ...prev])}
+            />
+
+            {/* Files List Modal */}
+            <Modal show={showFilesModal} onHide={() => setShowFilesModal(false)} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>物品文件列表 - {editingItem?.name}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {filesLoading ? (
+                        <div className="text-center py-4">
+                            <Spinner animation="border" />
+                        </div>
+                    ) : selectedItemFiles.length > 0 ? (
+                        <Table striped bordered hover size="sm">
+                            <thead>
+                                <tr>
+                                    <th>文件名</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {selectedItemFiles.map((file: {name: string, path: string}, idx: number) => (
+                                    <tr key={idx}>
+                                        <td className="text-break">{file.name}</td>
+                                        <td>
+                                            <Button 
+                                                variant="link" 
+                                                size="sm"
+                                                href={`/files/${file.path}`}
+                                                target="_blank"
+                                            >
+                                                查看/下载
+                                            </Button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </Table>
+                    ) : (
+                        <div className="text-center py-4 text-muted">
+                            暂无文件
+                        </div>
+                    )}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="secondary" onClick={() => setShowFilesModal(false)}>
+                        关闭
+                    </Button>
+                </Modal.Footer>
+            </Modal>
+        </Container>
+    );
+}
+

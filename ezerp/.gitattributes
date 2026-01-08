@@ -1,0 +1,12 @@
+# 强制所有文件使用 LF 换行符，这对 Docker 容器至关重要
+* text=auto eol=lf
+
+# 保持二进制文件不变
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.ico binary
+*.svg binary
+

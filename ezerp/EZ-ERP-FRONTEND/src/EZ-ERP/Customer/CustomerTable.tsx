@@ -15,8 +15,8 @@ export default function CustomerTable({ customers, canManage, onEdit, onDelete, 
             <Table striped bordered hover>
                 <thead>
                     <tr>
-                        <th>ID</th>
                         <th>公司名称</th>
+                        <th>公司简称</th>
                         <th>联系人名称</th>
                         <th>部门</th>
                         <th>职位</th>
@@ -26,8 +26,8 @@ export default function CustomerTable({ customers, canManage, onEdit, onDelete, 
                 <tbody>
                     {customers.map((customer) => (
                         <tr key={customer._id}>
-                            <td>{customer._id?.toString() || '-'}</td>
                             <td>{customer.companyName}</td>
+                            <td>{customer.CompanyNickname}</td>
                             <td>{customer.name}</td>
                             <td>{customer.department}</td>
                             <td>{customer.position}</td>

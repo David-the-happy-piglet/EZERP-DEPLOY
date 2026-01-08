@@ -9,6 +9,7 @@ export interface Address {
 export interface Customer {
     _id: string;
     companyName: string;
+    CompanyNickname: string;
     name: string;
     department: string;
     position: string;
@@ -22,22 +23,20 @@ export interface Order {
     _id: string;
     orderNumber: string;
     description: string;
-    customer: {
-        _id: string;
-        companyName: string;
-        name: string;
-        phone: string;
-        address: string;
-    };
+    customer: Customer;
     items: Array<{
-        itemId: string;
+        itemId: string | { _id: string; name: string };
+        itemName: string;
+        designNumber: string;
         quantity: number;
+        dispatchedQuantity?: number;
         price: number;
     }>;
     totalAmount: number;
-    status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED';
+    status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED' | 'SHIPPED';
     paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
     shippingAddress: string;
+    receivedDate?: string;
     dueDate: string;
     notes?: string;
     isRework: boolean;
@@ -46,4 +45,17 @@ export interface Order {
     orderImage?: string;
     createdAt: string;
     updatedAt: string;
-} 
+}
+
+export interface Item {
+    _id: string;
+    name: string;
+    type: 'PRODUCT' | 'MATERIAL' | 'SEMI_PRODUCT' | 'DEFECTIVE_PRODUCT' | 'RESERVED_PRODUCT' | 'OTHER';
+    quantity: number;
+    designNumber?: string;
+    size?: string;
+    standard?: string;
+    description?: string;
+    folderPath?: string;
+    createdAt?: string;
+}

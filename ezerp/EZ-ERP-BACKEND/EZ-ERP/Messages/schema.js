@@ -17,7 +17,7 @@ const messageSchema = new mongoose.Schema({
     messageType: {
         type: String,
         required: true,
-        enum: ['new order', 'order status change', 'order update', 'others', 'task started', 'task completed', 'inventory record'],
+        enum: ['new order', 'order status change', 'order update', 'others', 'task related', 'inventory record', 'qc check', 'order dispatch'],
         trim: true
     },
     messageTitle: {
@@ -40,11 +40,10 @@ const messageSchema = new mongoose.Schema({
         required: true,
         default: Date.now
     },
-    read: {
-        type: Boolean,
-        required: true,
-        default: false
-    }
+    readBy: [{
+        type: String,
+        ref: 'User'
+    }]
 }, {
     timestamps: true,
     collection: 'messages'

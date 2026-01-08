@@ -5,6 +5,7 @@ import { orderService } from '../services/api';
 import type { Order } from '../types';
 import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
+import { getOrderStatusDisplay, getPaymentStatusDisplay } from '../utils/translations';
 
 export default function OrderDetails() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
@@ -32,13 +33,19 @@ export default function OrderDetails() {
                 customer: customer ? {
                     _id: customer._id || '',
                     companyName: customer.companyName || 'Unknown',
+                    CompanyNickname: customer.CompanyNickname || '',
                     name: customer.name || '',
+                    department: customer.department || '',
+                    position: customer.position || '',
                     phone: customer.phone || '',
                     address: customer.address || ''
                 } : {
                     _id: typeof orderData.customerId === 'string' ? orderData.customerId : orderData.customerId?._id || '',
                     companyName: 'Unknown',
+                    CompanyNickname: '',
                     name: '',
+                    department: '',
+                    position: '',
                     phone: '',
                     address: ''
                 }
@@ -120,14 +127,16 @@ export default function OrderDetails() {
                         <Col md={6}>
                             <h5>订单信息</h5>
                             <p><strong>订单号：</strong> {order.orderNumber}</p>
-                            <p><strong>状态：</strong> <Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{order.status}</Badge></p>
-                            <p><strong>付款状态：</strong> <Badge bg={order.paymentStatus === 'PAID' ? 'success' : 'warning'}>{order.paymentStatus}</Badge></p>
+                            <p><strong>状态：</strong> <Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{getOrderStatusDisplay(order.status)}</Badge></p>
+                            <p><strong>付款状态：</strong> <Badge bg={order.paymentStatus === 'PAID' ? 'success' : 'warning'}>{getPaymentStatusDisplay(order.paymentStatus)}</Badge></p>
+                            <p><strong>下单日期：</strong> {order.receivedDate ? new Date(order.receivedDate).toLocaleDateString() : new Date(order.createdAt).toLocaleDateString()}</p>
                             <p><strong>交付日期：</strong> {new Date(order.dueDate).toLocaleDateString()}</p>
                             <p><strong>描述：</strong> {order.description}</p>
                         </Col>
                         <Col md={6}>
                             <h5>客户信息</h5>
                             <p><strong>公司：</strong> {order.customer?.companyName || 'Unknown'}</p>
+                            {(order.customer as any)?.CompanyNickname && <p><strong>简称：</strong> {(order.customer as any).CompanyNickname}</p>}
                             <p><strong>联系人：</strong> {order.customer?.name || '-'}</p>
                             <p><strong>电话：</strong> {order.customer?.phone || '-'}</p>
                             <p><strong>地址：</strong> {order.customer?.address || '-'}</p>
@@ -141,6 +150,7 @@ export default function OrderDetails() {
                                 <thead>
                                     <tr>
                                         <th>商品</th>
+                                        <th>图号</th>
                                         <th>数量</th>
                                         <th>单价</th>
                                         <th>小计</th>
@@ -149,17 +159,18 @@ export default function OrderDetails() {
                                 <tbody>
                                     {order.items.map((item, index) => (
                                         <tr key={index}>
-                                            <td>{item.itemId}</td>
+                                            <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
+                                            <td>{item.designNumber || '-'}</td>
                                             <td>{item.quantity}</td>
-                                            <td>${item.price.toFixed(2)}</td>
-                                            <td>${(item.quantity * item.price).toFixed(2)}</td>
+                                            <td>¥{item.price.toFixed(2)}</td>
+                                            <td>¥{(item.quantity * item.price).toFixed(2)}</td>
                                         </tr>
                                     ))}
                                 </tbody>
                                 <tfoot>
                                     <tr>
-                                        <td colSpan={3} className="text-end"><strong>总金额：</strong></td>
-                                        <td><strong>${order.totalAmount.toFixed(2)}</strong></td>
+                                        <td colSpan={4} className="text-end"><strong>总金额：</strong></td>
+                                        <td><strong>¥{order.totalAmount.toFixed(2)}</strong></td>
                                     </tr>
                                 </tfoot>
                             </Table>

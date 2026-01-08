@@ -3,6 +3,7 @@ import { Table, Button, Modal, Form, Alert, Row, Col, Card } from 'react-bootstr
 import { useSelector } from 'react-redux';
 // 不依赖公共工具，直接在本页判断角色（兼容中英文）
 import { authService } from '../services/api';
+import { getRoleDisplay } from '../utils/translations';
 
 export enum UserRole {
     ADMIN = 'ADMIN',
@@ -193,12 +194,12 @@ export default function HumanResource() {
                                 onChange={(e) => setSelectedRole(e.target.value as UserRole | 'ALL')}
                                 style={{ width: '200px' }}
                             >
-                                <option value="ALL">All Roles</option>
+                                <option value="ALL">所有角色</option>
                                 <option value={UserRole.ADMIN}>管理员</option>
                                 <option value={UserRole.ASSISTANT}>助理</option>
                                 <option value={UserRole.MKT}>营销</option>
                                 <option value={UserRole.PMANAGER}>项目经理</option>
-                                <option value={UserRole.CUTTING}>切割</option>
+                                <option value={UserRole.CUTTING}>线切割</option>
                                 <option value={UserRole.MACHINING}>机加工</option>
                                 <option value={UserRole.QC}>质检</option>
                                 <option value={UserRole.PLATING}>电镀</option>
@@ -232,7 +233,7 @@ export default function HumanResource() {
                                     <tr key={user._id}>
                                         <td>{user.username}</td>
                                         <td>{`${user.firstName} ${user.lastName}`}</td>
-                                        <td>{user.role}</td>
+                                        <td>{getRoleDisplay(user.role)}</td>
                                         {canManageUsers && (
                                             <td>
                                                 <Button variant="info" size="sm" className="me-2" onClick={() => handleShowModal(user)}>
@@ -320,7 +321,7 @@ export default function HumanResource() {
                                         <option value={UserRole.ADMIN}>管理员</option>
                                         <option value={UserRole.ASSISTANT}>助理</option>
                                         <option value={UserRole.MKT}>营销</option>
-                                        <option value={UserRole.PMANAGER}>生产部长</option>
+                                        <option value={UserRole.PMANAGER}>项目经理</option>
                                         <option value={UserRole.CUTTING}>线切割</option>
                                         <option value={UserRole.MACHINING}>机加工</option>
                                         <option value={UserRole.QC}>质检</option>

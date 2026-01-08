@@ -231,11 +231,11 @@ export default function Tasks() {
     const getStatusBadge = (status: string) => {
         switch (status) {
             case 'pending':
-                return <Badge bg="warning">Pending</Badge>;
+                return <Badge bg="warning">待办</Badge>;
             case 'in progress':
-                return <Badge bg="primary">In Progress</Badge>;
+                return <Badge bg="primary">进行中</Badge>;
             case 'completed':
-                return <Badge bg="success">Completed</Badge>;
+                return <Badge bg="success">已完成</Badge>;
             default:
                 return <Badge bg="secondary">{status}</Badge>;
         }
@@ -244,11 +244,11 @@ export default function Tasks() {
     const getPriorityBadge = (priority: string) => {
         switch (priority) {
             case 'low':
-                return <Badge bg="info">Low</Badge>;
+                return <Badge bg="info">低</Badge>;
             case 'medium':
-                return <Badge bg="warning">Medium</Badge>;
+                return <Badge bg="warning">中</Badge>;
             case 'high':
-                return <Badge bg="danger">High</Badge>;
+                return <Badge bg="danger">高</Badge>;
             default:
                 return <Badge bg="secondary">{priority}</Badge>;
         }
@@ -544,9 +544,9 @@ export default function Tasks() {
                                 value={formData.priority || 'medium'}
                                 onChange={handleFormChange}
                             >
-                                <option value="low">Low</option>
-                                <option value="medium">Medium</option>
-                                <option value="high">High</option>
+                                <option value="low">低</option>
+                                <option value="medium">中</option>
+                                <option value="high">高</option>
                             </Form.Select>
                         </Form.Group>
 

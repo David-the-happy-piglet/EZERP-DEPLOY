@@ -7,12 +7,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // 本地存储目录
-const UPLOAD_DIR = path.join(__dirname, '../../files');
-const ORDERS_DIR = path.join(UPLOAD_DIR, 'orders');
-const ITEMS_DIR = path.join(UPLOAD_DIR, 'items');
+export const UPLOAD_DIR = path.join(__dirname, '../../files');
+export const ORDERS_DIR = path.join(UPLOAD_DIR, 'orders');
+export const ITEMS_DIR = path.join(UPLOAD_DIR, 'items');
+export const INVENTORY_DIR = path.join(UPLOAD_DIR, 'inventory_records');
 
 // 确保上传目录存在
-const ensureDirectories = () => {
+export const ensureDirectories = () => {
     try {
         if (!fs.existsSync(UPLOAD_DIR)) {
             fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -26,12 +27,36 @@ const ensureDirectories = () => {
             fs.mkdirSync(ITEMS_DIR, { recursive: true });
             console.log('Created items directory:', ITEMS_DIR);
         }
-        console.log('File storage directories initialized:', { UPLOAD_DIR, ORDERS_DIR, ITEMS_DIR });
+        if (!fs.existsSync(INVENTORY_DIR)) {
+            fs.mkdirSync(INVENTORY_DIR, { recursive: true });
+            console.log('Created inventory directory:', INVENTORY_DIR);
+        }
+        console.log('File storage directories initialized:', { UPLOAD_DIR, ORDERS_DIR, ITEMS_DIR, INVENTORY_DIR });
     } catch (error) {
         console.error('Error creating directories:', error);
         throw error;
     }
 };
+
+/**
+ * 确保某个 item 的图号文件夹存在
+ * @param {string} designNumber 
+ * @returns {string} 相对路径 (如 'items/DN123')
+ */
+export function ensureItemFolder(designNumber) {
+    if (!designNumber) return null;
+    
+    const folderName = designNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const fullPath = path.join(ITEMS_DIR, folderName);
+    const relativePath = path.join('items', folderName);
+
+    if (!fs.existsSync(fullPath)) {
+        fs.mkdirSync(fullPath, { recursive: true });
+        console.log('Created item folder:', fullPath);
+    }
+
+    return relativePath;
+}
 
 // 初始化目录
 ensureDirectories();
@@ -40,9 +65,10 @@ ensureDirectories();
  * 保存上传的文件到本地
  * @param {Object} file - multer 文件对象
  * @param {string} type - 'order' 或 'item'
+ * @param {string} subDir - 可选的子目录名（相对于 type 目录）
  * @returns {Object} { filename: string, path: string, url: string }
  */
-export async function saveFile(file, type = 'item') {
+export async function saveFile(file, type = 'item', subDir = null) {
     if (!file) {
         throw new Error('saveFile: file is required');
     }
@@ -54,7 +80,30 @@ export async function saveFile(file, type = 'item') {
     // 确保目录存在
     ensureDirectories();
 
-    const targetDir = type === 'order' ? ORDERS_DIR : ITEMS_DIR;
+    let targetDir;
+    let typeDir;
+    
+    switch(type) {
+        case 'order':
+            targetDir = ORDERS_DIR;
+            typeDir = 'orders';
+            break;
+        case 'inventory_records':
+            targetDir = INVENTORY_DIR;
+            typeDir = 'inventory_records';
+            break;
+        default:
+            targetDir = ITEMS_DIR;
+            typeDir = 'items';
+    }
+    
+    if (subDir) {
+        targetDir = path.join(targetDir, subDir);
+        if (!fs.existsSync(targetDir)) {
+            fs.mkdirSync(targetDir, { recursive: true });
+        }
+    }
+
     const timestamp = Date.now();
     const originalName = file.originalname || 'file';
     const ext = path.extname(originalName);
@@ -74,19 +123,11 @@ export async function saveFile(file, type = 'item') {
         }
     } catch (error) {
         console.error('Error saving file:', error);
-        console.error('File info:', { 
-            originalName, 
-            filename, 
-            filePath, 
-            bufferSize: file.buffer?.length,
-            targetDir,
-            dirExists: fs.existsSync(targetDir)
-        });
         throw new Error(`Failed to save file: ${error.message}`);
     }
 
     // 相对路径用于存储（相对于 files 目录）
-    const relativePath = path.join(type === 'order' ? 'orders' : 'items', filename);
+    const relativePath = subDir ? path.join(typeDir, subDir, filename) : path.join(typeDir, filename);
 
     return {
         filename,
@@ -146,11 +187,48 @@ export function getFileMimeType(relativePath) {
     return mime.lookup(relativePath) || 'application/octet-stream';
 }
 
+/**
+ * 列出子目录中的所有文件
+ * @param {string} relativePath - 相对路径
+ * @returns {Array} 文件名列表
+ */
+export function listFiles(relativePath) {
+    if (!relativePath) return [];
+    
+    const fullPath = getFilePath(relativePath);
+    if (!fs.existsSync(fullPath)) return [];
+    
+    const stats = fs.statSync(fullPath);
+    const dirPath = stats.isDirectory() ? fullPath : path.dirname(fullPath);
+    
+    try {
+        const files = fs.readdirSync(dirPath);
+        return files.map(file => {
+            const fileStats = fs.statSync(path.join(dirPath, file));
+            if (fileStats.isFile()) {
+                // 返回相对于 UPLOAD_DIR 的路径
+                const dirRelativePath = stats.isDirectory() ? relativePath : path.dirname(relativePath);
+                return {
+                    name: file,
+                    path: path.join(dirRelativePath, file),
+                    size: fileStats.size,
+                    mtime: fileStats.mtime
+                };
+            }
+            return null;
+        }).filter(Boolean);
+    } catch (error) {
+        console.error('Error listing files:', error);
+        return [];
+    }
+}
+
 export default {
     saveFile,
     getFilePath,
     fileExists,
     deleteFile,
-    getFileMimeType
+    getFileMimeType,
+    listFiles
 };
 

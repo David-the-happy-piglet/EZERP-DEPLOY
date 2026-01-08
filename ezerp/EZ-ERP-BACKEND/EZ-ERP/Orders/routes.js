@@ -3,6 +3,7 @@ import multer from 'multer';
 import orderDAO from './dao.js';
 import { OrderStatus, PaymentStatus } from './schema.js';
 import { saveFile, getFilePath, fileExists } from '../utils/fileStorage.js';
+import { batchImportOrders } from '../utils/batchImport.js';
 const router = express.Router();
 
 // Configure multer for file uploads (in memory)
@@ -76,6 +77,16 @@ router.post('/', validateOrderData, async (req, res) => {
 router.get('/', async (req, res) => {
     try {
         const orders = await orderDAO.getAllOrders();
+        res.json(orders);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Get processing orders
+router.get('/processing', async (req, res) => {
+    try {
+        const orders = await orderDAO.getOrdersByStatus(OrderStatus.PROCESSING);
         res.json(orders);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -261,6 +272,20 @@ router.delete('/:id', async (req, res) => {
         res.json({ message: 'Order deleted successfully' });
     } catch (error) {
         res.status(500).json({ error: error.message });
+    }
+});
+
+// Batch import orders from Excel
+router.post('/batch-import', upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ error: 'No file uploaded' });
+        }
+        const results = await batchImportOrders(req.file.buffer);
+        res.status(200).json(results);
+    } catch (error) {
+        console.error('Batch import error:', error);
+        res.status(500).json({ error: 'Failed to import orders: ' + error.message });
     }
 });
 

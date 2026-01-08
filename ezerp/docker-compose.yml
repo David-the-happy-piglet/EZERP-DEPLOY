@@ -52,6 +52,8 @@ services:
 
     ports:
       - "${BACKEND_PORT}:3000"
+    volumes:
+      - ./files:/usr/src/app/files
     depends_on:
       - mongo
     restart: unless-stopped

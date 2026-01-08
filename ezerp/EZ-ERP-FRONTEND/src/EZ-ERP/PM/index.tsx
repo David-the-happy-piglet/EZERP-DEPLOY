@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { orderService, taskService, authService } from '../services/api';
 import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
+import { getOrderStatusDisplay } from '../utils/translations';
 import type { Order } from '../types';
 /* import axios from 'axios'; */
 
@@ -58,6 +59,10 @@ export default function ProjectManagement() {
         orderRelated: false
     });
 
+    // For shipping progress modal
+    const [showProgressModal, setShowProgressModal] = useState(false);
+    const [selectedOrderForProgress, setSelectedOrderForProgress] = useState<Order | null>(null);
+
     // For task filters
     const [fromFilter, setFromFilter] = useState<string>('');
     const [toFilter, setToFilter] = useState<string>('');
@@ -93,7 +98,29 @@ export default function ProjectManagement() {
         try {
             setLoading(true);
             const response = await orderService.getAll();
-            const allOrders = response.data as Order[];
+            // Transform backend data to match frontend Order type (same logic as OrderTable)
+            const transformedOrders = (response.data as any[]).map((order: any) => {
+                // Handle customer data - check both customer field and customerId (populated)
+                const customer = order.customer || (order.customerId && typeof order.customerId === 'object' ? order.customerId : null);
+                return {
+                    ...order,
+                    customer: customer ? {
+                        _id: customer._id || '',
+                        companyName: customer.companyName || 'Unknown',
+                        name: customer.name || '',
+                        phone: customer.phone || '',
+                        address: customer.address || ''
+                    } : {
+                        _id: typeof order.customerId === 'string' ? order.customerId : order.customerId?._id || '',
+                        companyName: 'Unknown',
+                        name: '',
+                        phone: '',
+                        address: ''
+                    }
+                };
+            });
+            
+            const allOrders = transformedOrders as Order[];
             // Filter to only include active orders
             const activeOrders = allOrders.filter(order =>
                 ['PENDING', 'PROCESSING', 'SHIPPED'].includes(order.status)
@@ -278,9 +305,25 @@ export default function ProjectManagement() {
         return [...new Set(tasks.map(task => task.assignedTo))];
     };
 
-    const handleStatusChange = async (orderId: string, newStatus: string) => {
+    const handleStatusChange = async (orderId: string, newStatus: string, orderNumber: string) => {
         try {
-            await orderService.update(orderId, { status: newStatus as Order['status'] });
+            await orderService.updateStatus(orderId, newStatus as Order['status']);
+
+            // Create message notification
+            try {
+                const { messageService } = await import('../services/api');
+                await messageService.create({
+                    messageType: 'order status change',
+                    messageTitle: '订单状态变更通知',
+                    messageContent: `${currentUser?.username || '用户'} 将订单状态更改为: ${getOrderStatusDisplay(newStatus)}`,
+                    postedBy: currentUser?.username || '系统',
+                    orderRelated: true,
+                    orderNumber: orderNumber
+                });
+            } catch (msgErr) {
+                console.error('Failed to create message notification:', msgErr);
+            }
+
             // Update the local state
             setOrders(orders.map(order =>
                 order._id === orderId
@@ -294,6 +337,19 @@ export default function ProjectManagement() {
 
     const handleOrderClick = (orderNumber: string) => {
         navigate(`/EZERP/Orders/${orderNumber}`);
+    };
+
+    const calculateShippingProgress = (order: Order) => {
+        const totalQuantity = order.items.reduce((sum, item) => sum + item.quantity, 0);
+        const dispatchedQuantity = order.items.reduce((sum, item) => sum + (item.dispatchedQuantity || 0), 0);
+
+        if (totalQuantity === 0) return 0;
+        return Math.round((dispatchedQuantity / totalQuantity) * 100);
+    };
+
+    const handleShowProgress = (order: Order) => {
+        setSelectedOrderForProgress(order);
+        setShowProgressModal(true);
     };
 
     const handleTasksClick = (orderNumber: string) => {
@@ -327,9 +383,11 @@ export default function ProjectManagement() {
     const getStatusBadge = (status: string) => {
         switch (status) {
             case 'pending':
-                return <Badge bg="warning">Pending</Badge>;
+                return <Badge bg="warning">待办</Badge>;
             case 'in progress':
-                return <Badge bg="primary">In Progress</Badge>;
+                return <Badge bg="primary">进行中</Badge>;
+            case 'completed':
+                return <Badge bg="success">已完成</Badge>;
             default:
                 return <Badge bg="secondary">{status}</Badge>;
         }
@@ -338,11 +396,11 @@ export default function ProjectManagement() {
     const getPriorityBadge = (priority: string) => {
         switch (priority) {
             case 'low':
-                return <Badge bg="info">Low</Badge>;
+                return <Badge bg="info">低</Badge>;
             case 'medium':
-                return <Badge bg="warning">Medium</Badge>;
+                return <Badge bg="warning">中</Badge>;
             case 'high':
-                return <Badge bg="danger">High</Badge>;
+                return <Badge bg="danger">高</Badge>;
             default:
                 return <Badge bg="secondary">{priority}</Badge>;
         }
@@ -399,254 +457,273 @@ export default function ProjectManagement() {
     if (loading) return <div>Loading...</div>;
 
     return (
-        <div className="container mt-4">
-
-            {error && <Alert variant="danger">{error}</Alert>}
-
-            <Card className="mt-4">
+        <div className="h-100">
+            <Card className="h-100">
                 <Card.Header>
-                    <h3>进行中的订单</h3>
+                    <h3 className="mb-0">项目管理</h3>
                 </Card.Header>
-                <Card.Body>
-                    <Table striped bordered hover responsive>
-                        <thead>
-                            <tr>
-                                <th>订单号</th>
-                                <th>截止日期</th>
-                                <th>状态</th>
-                                <th>客户</th>
-                                <th>操作</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {orders.length === 0 ? (
-                                <tr>
-                                    <td colSpan={5} className="text-center">没有进行中的订单</td>
-                                </tr>
-                            ) : (
-                                orders.map(order => (
-                                    <tr key={order._id} className={getTaskRowClassName({
-                                        _id: '', title: '', description: '', assignedTo: '', assignedBy: '', postDate: order.dueDate,
-                                        dueDate: order.dueDate, status: 'pending', priority: 'low', orderRelated: true
-                                    } as any)}>
-                                        <td>{order.orderNumber}</td>
-                                        <td>{new Date(order.dueDate).toLocaleDateString()}</td>
-                                        <td>
-                                            {isAdmin ? (
-                                                <Form.Select
-                                                    value={order.status}
-                                                    onChange={(e) => handleStatusChange(order._id, e.target.value)}
-                                                >
-                                                    <option value="BIDDING">投标中</option>
-                                                    <option value="PENDING">待处理</option>
-                                                    <option value="PROCESSING">处理中</option>
-                                                    <option value="CANCELLED">已取消</option>
-                                                    <option value="COMPLETED">已完成</option>
-                                                </Form.Select>
-                                            ) : (
-                                                order.status
-                                            )}
-                                        </td>
-                                        <td>{order.customer.companyName}</td>
-                                        <td>
+                <Card.Body className="overflow-auto">
+                    <div className="container-fluid">
+                        {error && <Alert variant="danger">{error}</Alert>}
+
+                        <Card className="mb-4">
+                            <Card.Header>
+                                <h5>进行中的订单</h5>
+                            </Card.Header>
+                            <Card.Body>
+                                <Table striped bordered hover responsive>
+                                    <thead>
+                                        <tr>
+                                            <th>订单号</th>
+                                            <th>截止日期</th>
+                                            <th>状态</th>
+                                            <th>客户</th>
+                                            <th>发货进度</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {orders.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="text-center">没有进行中的订单</td>
+                                            </tr>
+                                        ) : (
+                                            orders.map(order => (
+                                                <tr key={order._id} className={getTaskRowClassName({
+                                                    _id: '', title: '', description: '', assignedTo: '', assignedBy: '', postDate: order.dueDate,
+                                                    dueDate: order.dueDate, status: 'pending', priority: 'low', orderRelated: true
+                                                } as any)}>
+                                                    <td>{order.orderNumber}</td>
+                                                    <td>{new Date(order.dueDate).toLocaleDateString()}</td>
+                                                    <td>
+                                                        {isAdmin ? (
+                                                            <Form.Select
+                                                                value={order.status}
+                                                                onChange={(e) => handleStatusChange(order._id, e.target.value, order.orderNumber)}
+                                                            >
+                                                                <option value="BIDDING">投标中</option>
+                                                                <option value="PENDING">待处理</option>
+                                                                <option value="PROCESSING">处理中</option>
+                                                                <option value="SHIPPED">已发货</option>
+                                                                <option value="CANCELLED">已取消</option>
+                                                                <option value="COMPLETED">已完成</option>
+                                                            </Form.Select>
+                                                        ) : (
+                                                            getOrderStatusDisplay(order.status)
+                                                        )}
+                                                    </td>
+                                                    <td>{order.customer?.companyName || 'Unknown Customer'}</td>
+                                                    <td>
+                                                        <Button
+                                                            variant="link"
+                                                            className="p-0 text-decoration-none fw-bold"
+                                                            onClick={() => handleShowProgress(order)}
+                                                        >
+                                                            {calculateShippingProgress(order)}%
+                                                        </Button>
+                                                    </td>
+                                                    <td>
+                                                        <Button
+                                                            variant="primary"
+                                                            size="sm"
+                                                            className="me-2"
+                                                            onClick={() => handleOrderClick(order.orderNumber)}
+                                                        >
+                                                            查看详情
+                                                        </Button>
+                                                        <Button
+                                                            variant="info"
+                                                            size="sm"
+                                                            onClick={() => handleTasksClick(order.orderNumber)}
+                                                        >
+                                                            任务
+                                                        </Button>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </Table>
+                            </Card.Body>
+                        </Card>
+
+                        {/* Active Tasks Table */}
+                        <Card className="mb-4">
+                            <Card.Header>
+                                <h5>进行中的任务</h5>
+                            </Card.Header>
+                            <Card.Body>
+                                {taskError && <Alert variant="danger">{taskError}</Alert>}
+
+                                {/* Task Filters */}
+                                <Row className="mb-3">
+                                    <Col md={2}>
+                                        <Form.Group>
+                                            <Form.Label>来自</Form.Label>
+                                            <Form.Select
+                                                value={fromFilter}
+                                                onChange={(e) => setFromFilter(e.target.value)}
+                                            >
+                                                <option value="">全部</option>
+                                                {getUniqueAssigners().map(assigner => (
+                                                    <option key={assigner} value={assigner}>{assigner}</option>
+                                                ))}
+                                            </Form.Select>
+                                        </Form.Group>
+                                    </Col>
+                                    <Col md={2}>
+                                        <Form.Group>
+                                            <Form.Label>指派给</Form.Label>
+                                            <Form.Select
+                                                value={toFilter}
+                                                onChange={(e) => setToFilter(e.target.value)}
+                                            >
+                                                <option value="">全部</option>
+                                                {getUniqueAssignees().map(assignee => (
+                                                    <option key={assignee} value={assignee}>{assignee}</option>
+                                                ))}
+                                            </Form.Select>
+                                        </Form.Group>
+                                    </Col>
+                                    <Col md={2}>
+                                        <Form.Group>
+                                            <Form.Label>优先级</Form.Label>
+                                            <Form.Select
+                                                value={priorityFilter}
+                                                onChange={(e) => setPriorityFilter(e.target.value)}
+                                            >
+                                                <option value="">全部</option>
+                                                <option value="low">低</option>
+                                                <option value="medium">中</option>
+                                                <option value="high">高</option>
+                                            </Form.Select>
+                                        </Form.Group>
+                                    </Col>
+                                    <Col md={2}>
+                                        <Form.Group>
+                                            <Form.Label>状态</Form.Label>
+                                            <Form.Select
+                                                value={statusFilter}
+                                                onChange={(e) => setStatusFilter(e.target.value)}
+                                            >
+                                                <option value="">全部</option>
+                                                <option value="pending">待办</option>
+                                                <option value="in progress">进行中</option>
+                                            </Form.Select>
+                                        </Form.Group>
+                                    </Col>
+                                    <Col md={4} className="d-flex align-items-end">
+                                        <Button
+                                            variant="outline-secondary"
+                                            onClick={clearFilters}
+                                            className="me-2"
+                                        >
+                                            清空筛选
+                                        </Button>
+                                        {isAdmin && (
                                             <Button
                                                 variant="primary"
-                                                size="sm"
-                                                className="me-2"
-                                                onClick={() => handleOrderClick(order.orderNumber)}
+                                                onClick={handleCreateTask}
                                             >
-                                                查看详情
+                                                创建任务
                                             </Button>
-                                            <Button
-                                                variant="info"
-                                                size="sm"
-                                                onClick={() => handleTasksClick(order.orderNumber)}
-                                            >
-                                                任务
-                                            </Button>
-                                        </td>
-                                    </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </Table>
-                </Card.Body>
-            </Card>
+                                        )}
+                                    </Col>
+                                </Row>
 
-            {/* Active Tasks Table */}
-            <Card className="mt-4">
-                <Card.Header>
-                    <h3>进行中的任务</h3>
-                </Card.Header>
-                <Card.Body>
-                    {taskError && <Alert variant="danger">{taskError}</Alert>}
-
-                    {/* Task Filters */}
-                    <Row className="mb-3">
-                        <Col md={2}>
-                            <Form.Group>
-                                <Form.Label>来自</Form.Label>
-                                <Form.Select
-                                    value={fromFilter}
-                                    onChange={(e) => setFromFilter(e.target.value)}
-                                >
-                                    <option value="">全部</option>
-                                    {getUniqueAssigners().map(assigner => (
-                                        <option key={assigner} value={assigner}>{assigner}</option>
-                                    ))}
-                                </Form.Select>
-                            </Form.Group>
-                        </Col>
-                        <Col md={2}>
-                            <Form.Group>
-                                <Form.Label>指派给</Form.Label>
-                                <Form.Select
-                                    value={toFilter}
-                                    onChange={(e) => setToFilter(e.target.value)}
-                                >
-                                    <option value="">全部</option>
-                                    {getUniqueAssignees().map(assignee => (
-                                        <option key={assignee} value={assignee}>{assignee}</option>
-                                    ))}
-                                </Form.Select>
-                            </Form.Group>
-                        </Col>
-                        <Col md={2}>
-                            <Form.Group>
-                                <Form.Label>优先级</Form.Label>
-                                <Form.Select
-                                    value={priorityFilter}
-                                    onChange={(e) => setPriorityFilter(e.target.value)}
-                                >
-                                    <option value="">全部</option>
-                                    <option value="low">低</option>
-                                    <option value="medium">中</option>
-                                    <option value="high">高</option>
-                                </Form.Select>
-                            </Form.Group>
-                        </Col>
-                        <Col md={2}>
-                            <Form.Group>
-                                <Form.Label>状态</Form.Label>
-                                <Form.Select
-                                    value={statusFilter}
-                                    onChange={(e) => setStatusFilter(e.target.value)}
-                                >
-                                    <option value="">全部</option>
-                                    <option value="pending">待办</option>
-                                    <option value="in progress">进行中</option>
-                                </Form.Select>
-                            </Form.Group>
-                        </Col>
-                        <Col md={4} className="d-flex align-items-end">
-                            <Button
-                                variant="outline-secondary"
-                                onClick={clearFilters}
-                                className="me-2"
-                            >
-                                清空筛选
-                            </Button>
-                            {isAdmin && (
-                                <Button
-                                    variant="primary"
-                                    onClick={handleCreateTask}
-                                >
-                                    创建任务
-                                </Button>
-                            )}
-                        </Col>
-                    </Row>
-
-                    {taskLoading ? (
-                        <div className="text-center">加载任务...</div>
-                    ) : (
-                        <Table striped bordered hover responsive>
-                            <thead>
-                                <tr>
-                                    <th style={{ width: '40px' }}>OS</th>
-                                    <th>标题</th>
-                                    <th>来自</th>
-                                    <th>指派给</th>
-                                    <th
-                                        onClick={() => handleSort('postDate')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        创建时间{getSortIcon('postDate')}
-                                    </th>
-                                    <th
-                                        onClick={() => handleSort('dueDate')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        截止日期{getSortIcon('dueDate')}
-                                    </th>
-                                    <th>优先级</th>
-                                    <th>状态</th>
-                                    <th>操作</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filteredTasks.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={9} className="text-center">No active tasks found</td>
-                                    </tr>
+                                {taskLoading ? (
+                                    <div className="text-center">加载任务...</div>
                                 ) : (
-                                    filteredTasks.map(task => (
-                                        <tr key={task._id} className={getTaskRowClassName(task)}>
-                                            <td className="text-center">
-                                                {task.orderRelated && (
-                                                    <div style={{
-                                                        width: '12px',
-                                                        height: '12px',
-                                                        borderRadius: '50%',
-                                                        backgroundColor: '#28a745',
-                                                        margin: '0 auto'
-                                                    }}></div>
-                                                )}
-                                            </td>
-                                            <td>
-                                                {task.title}
-                                            </td>
-                                            <td>{task.assignedBy}</td>
-                                            <td>{task.assignedTo}</td>
-                                            <td>{new Date(task.postDate).toLocaleDateString()}</td>
-                                            <td>{new Date(task.dueDate).toLocaleDateString()}</td>
-                                            <td>{getPriorityBadge(task.priority)}</td>
-                                            <td>{getStatusBadge(task.status)}</td>
-                                            <td>
-                                                <Button
-                                                    variant="outline-primary"
-                                                    size="sm"
-                                                    className="me-1"
-                                                    onClick={() => handleViewTaskDetails(task._id)}
+                                    <Table striped bordered hover responsive>
+                                        <thead>
+                                            <tr>
+                                                <th style={{ width: '40px' }}>OS</th>
+                                                <th>标题</th>
+                                                <th>来自</th>
+                                                <th>指派给</th>
+                                                <th
+                                                    onClick={() => handleSort('postDate')}
+                                                    style={{ cursor: 'pointer' }}
                                                 >
-                                                    查看详情
-                                                </Button>
-                                                {isAdmin && (
-                                                    <>
-                                                        <Button
-                                                            variant="outline-warning"
-                                                            size="sm"
-                                                            className="me-1"
-                                                            onClick={() => handleEditTask(task)}
-                                                        >
-                                                            编辑
-                                                        </Button>
-                                                        <Button
-                                                            variant="outline-danger"
-                                                            size="sm"
-                                                            onClick={() => handleDeleteTaskPrompt(task)}
-                                                        >
-                                                            删除
-                                                        </Button>
-                                                    </>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    ))
+                                                    创建时间{getSortIcon('postDate')}
+                                                </th>
+                                                <th
+                                                    onClick={() => handleSort('dueDate')}
+                                                    style={{ cursor: 'pointer' }}
+                                                >
+                                                    截止日期{getSortIcon('dueDate')}
+                                                </th>
+                                                <th>优先级</th>
+                                                <th>状态</th>
+                                                <th>操作</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filteredTasks.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={9} className="text-center">No active tasks found</td>
+                                                </tr>
+                                            ) : (
+                                                filteredTasks.map(task => (
+                                                    <tr key={task._id} className={getTaskRowClassName(task)}>
+                                                        <td className="text-center">
+                                                            {task.orderRelated && (
+                                                                <div style={{
+                                                                    width: '12px',
+                                                                    height: '12px',
+                                                                    borderRadius: '50%',
+                                                                    backgroundColor: '#28a745',
+                                                                    margin: '0 auto'
+                                                                }}></div>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            {task.title}
+                                                        </td>
+                                                        <td>{task.assignedBy}</td>
+                                                        <td>{task.assignedTo}</td>
+                                                        <td>{new Date(task.postDate).toLocaleDateString()}</td>
+                                                        <td>{new Date(task.dueDate).toLocaleDateString()}</td>
+                                                        <td>{getPriorityBadge(task.priority)}</td>
+                                                        <td>{getStatusBadge(task.status)}</td>
+                                                        <td>
+                                                            <Button
+                                                                variant="outline-primary"
+                                                                size="sm"
+                                                                className="me-1"
+                                                                onClick={() => handleViewTaskDetails(task._id)}
+                                                            >
+                                                                查看详情
+                                                            </Button>
+                                                            {isAdmin && (
+                                                                <>
+                                                                    <Button
+                                                                        variant="outline-warning"
+                                                                        size="sm"
+                                                                        className="me-1"
+                                                                        onClick={() => handleEditTask(task)}
+                                                                    >
+                                                                        编辑
+                                                                    </Button>
+                                                                    <Button
+                                                                        variant="outline-danger"
+                                                                        size="sm"
+                                                                        onClick={() => handleDeleteTaskPrompt(task)}
+                                                                    >
+                                                                        删除
+                                                                    </Button>
+                                                                </>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                ))
+                                            )}
+                                        </tbody>
+                                    </Table>
                                 )}
-                            </tbody>
-                        </Table>
-                    )}
+                            </Card.Body>
+                        </Card>
+                    </div>
                 </Card.Body>
             </Card>
 
@@ -791,6 +868,71 @@ export default function ProjectManagement() {
                     </Button>
                     <Button variant="danger" onClick={handleConfirmDelete}>
                         删除
+                    </Button>
+                </Modal.Footer>
+            </Modal>
+
+            {/* Progress Details Modal */}
+            <Modal show={showProgressModal} onHide={() => setShowProgressModal(false)} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>发货详情 - 订单 {selectedOrderForProgress?.orderNumber}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {selectedOrderForProgress && (
+                        <>
+                            <div className="mb-3">
+                                <strong>总体进度: </strong>
+                                <span className="ms-2 badge bg-primary">
+                                    {calculateShippingProgress(selectedOrderForProgress)}%
+                                </span>
+                            </div>
+                            <Table striped bordered hover size="sm">
+                                <thead>
+                                    <tr>
+                                        <th>图号</th>
+                                        <th>产品名称</th>
+                                        <th>总订单数</th>
+                                        <th>已发货数</th>
+                                        <th>进度</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {selectedOrderForProgress.items.map((item, index) => {
+                                        const progress = item.quantity > 0 
+                                            ? Math.round(((item.dispatchedQuantity || 0) / item.quantity) * 100) 
+                                            : 0;
+                                        return (
+                                            <tr key={index}>
+                                                <td>{item.designNumber}</td>
+                                                <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
+                                                <td>{item.quantity}</td>
+                                                <td>{item.dispatchedQuantity || 0}</td>
+                                                <td>
+                                                    <div className="d-flex align-items-center">
+                                                        <div className="progress flex-grow-1" style={{ height: '10px' }}>
+                                                            <div 
+                                                                className={`progress-bar ${progress === 100 ? 'bg-success' : 'bg-primary'}`}
+                                                                role="progressbar" 
+                                                                style={{ width: `${progress}%` }} 
+                                                                aria-valuenow={progress} 
+                                                                aria-valuemin={0} 
+                                                                aria-valuemax={100}
+                                                            ></div>
+                                                        </div>
+                                                        <span className="ms-2 small">{progress}%</span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </Table>
+                        </>
+                    )}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="secondary" onClick={() => setShowProgressModal(false)}>
+                        关闭
                     </Button>
                 </Modal.Footer>
             </Modal>

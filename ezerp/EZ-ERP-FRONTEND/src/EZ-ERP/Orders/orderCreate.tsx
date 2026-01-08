@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Form, Card, Row, Col, Alert, Table, Modal } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
-import { orderService, customerService, itemService } from '../services/api';
-import type { Order, Customer } from '../types';
+import { orderService, customerService, itemService, messageService } from '../services/api';
+import type { Order, Customer, Item } from '../types';
 
 const getItemTypeLabel = (type: string) => {
     const typeMap: { [key: string]: string } = {
@@ -18,6 +18,8 @@ export default function OrderCreate() {
     const navigate = useNavigate();
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [customers, setCustomers] = useState<Customer[]>([]);
+    const [products, setProducts] = useState<Item[]>([]); // Available products
+    const [productSearchTerm, setProductSearchTerm] = useState('');
     const [filteredCustomers, setFilteredCustomers] = useState<Customer[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [loading, setLoading] = useState(true);
@@ -30,6 +32,7 @@ export default function OrderCreate() {
             itemId: string;
             itemName?: string;
             itemType?: string;
+            designNumber: string;
             quantity: number;
             price: number;
         }>,
@@ -37,7 +40,8 @@ export default function OrderCreate() {
         status: 'PENDING' as Order['status'],
         paymentStatus: 'PENDING' as 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED',
         shippingAddress: '',
-        dueDate: new Date().toISOString(),
+        receivedDate: new Date().toISOString().split('T')[0],
+        dueDate: new Date().toISOString().split('T')[0],
         notes: '',
         isRework: false,
         reworkReason: '',
@@ -48,6 +52,7 @@ export default function OrderCreate() {
         itemId: '',
         itemName: '',
         itemType: 'MATERIAL',
+        designNumber: '',
         quantity: 1,
         price: 0,
         size: '',
@@ -55,18 +60,16 @@ export default function OrderCreate() {
         description: ''
     });
     const [showItemModal, setShowItemModal] = useState(false);
-    const [editingItem, setEditingItem] = useState<any>(null);
-    const [createdItems, setCreatedItems] = useState<any[]>([]);
     const [uploadingImage, setUploadingImage] = useState(false);
     const [orderImagePreview, setOrderImagePreview] = useState<string | null>(null);
     const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
     const [selectedItemImageFile, setSelectedItemImageFile] = useState<File | null>(null);
     const [uploadingItemImage, setUploadingItemImage] = useState(false);
     const [itemImagePreview, setItemImagePreview] = useState<string | null>(null);
-    const [itemQuantities, setItemQuantities] = useState<{ [key: string]: number }>({});
 
     useEffect(() => {
         fetchCustomers();
+        fetchProducts();
     }, []);
 
     // Check if user has permission to create orders
@@ -78,7 +81,8 @@ export default function OrderCreate() {
         } else {
             const term = searchTerm.toLowerCase();
             const filtered = customers.filter(customer =>
-                customer.companyName.toLowerCase().includes(term)
+                customer.companyName.toLowerCase().includes(term) ||
+                (customer as any).CompanyNickname?.toLowerCase().includes(term)
             );
             setFilteredCustomers(filtered);
         }
@@ -96,7 +100,19 @@ export default function OrderCreate() {
         }
     };
 
-    const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fetchProducts = async () => {
+        try {
+            const response = await itemService.getAll();
+            const allItems = response.data as Item[];
+            // Filter only PRODUCT type items
+            setProducts(allItems.filter(item => item.type === 'PRODUCT'));
+        } catch (err: any) {
+            console.error('Failed to fetch products', err);
+            // Don't block main loading, just log
+        }
+    };
+
+    const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
             setSelectedImageFile(file);
@@ -104,7 +120,7 @@ export default function OrderCreate() {
         }
     };
 
-    const handleItemImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleItemImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
             setSelectedItemImageFile(file);
@@ -112,7 +128,7 @@ export default function OrderCreate() {
         }
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         if (!formData.orderNumber || !formData.customerId || !formData.items || formData.items.length === 0 || !formData.dueDate || !formData.shippingAddress) {
             setError('请填写所有必填项并至少添加一件商品');
@@ -120,14 +136,18 @@ export default function OrderCreate() {
         }
         try {
             const orderData = {
-                orderNumber: formData.orderNumber,
+                orderNumber: formData.orderNumber.replace(/\s+/g, ''),
                 customerId: formData.customerId,
                 description: formData.description,
-                items: formData.items,
+                items: formData.items.map(item => ({
+                    ...item,
+                    itemName: item.itemName || ''
+                })),
                 totalAmount: formData.totalAmount,
                 status: formData.status,
                 paymentStatus: formData.paymentStatus,
                 shippingAddress: formData.shippingAddress,
+                receivedDate: formData.receivedDate ? new Date(formData.receivedDate).toISOString() : undefined,
                 dueDate: new Date(formData.dueDate).toISOString(),
                 notes: formData.notes,
                 isRework: formData.isRework,
@@ -138,11 +158,26 @@ export default function OrderCreate() {
             
             setUploadingImage(true);
             const createdOrder = await orderService.create(orderData);
+            const newOrder = createdOrder.data as any;
+            
+            // Create message notification
+            try {
+                await messageService.create({
+                    messageType: 'new order',
+                    messageTitle: '新建订单通知',
+                    messageContent: `${currentUser?.username || '用户'} 创建了新订单: ${orderData.orderNumber}`,
+                    postedBy: currentUser?.username || '系统',
+                    orderRelated: true,
+                    orderNumber: orderData.orderNumber
+                });
+            } catch (msgErr) {
+                console.error('Failed to create message notification:', msgErr);
+            }
             
             // Upload image if selected
             if (selectedImageFile) {
                 try {
-                    const orderId = (createdOrder.data as any)._id;
+                    const orderId = newOrder._id;
                     await orderService.uploadImage(orderId, selectedImageFile);
                     // Image uploaded successfully
                 } catch (uploadErr: any) {
@@ -174,40 +209,38 @@ export default function OrderCreate() {
         }));
     };
 
-    const handleAddItem = () => {
-        if (!newItem.itemName || newItem.quantity <= 0 || newItem.price < 0) {
-            setError('请完整填写商品信息并确保数值有效');
-            return;
+    const handleAddProductToOrder = (product: Item) => {
+        const existingItemIndex = formData.items.findIndex(item => item.itemId === product._id);
+
+        if (existingItemIndex !== -1) {
+            // Item exists, increment quantity
+            const updatedItems = [...formData.items];
+            updatedItems[existingItemIndex] = {
+                ...updatedItems[existingItemIndex],
+                quantity: updatedItems[existingItemIndex].quantity + 1
+            };
+            const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
+
+            setFormData(prev => ({
+                ...prev,
+                items: updatedItems,
+                totalAmount
+            }));
+        } else {
+            const updatedItems = [...formData.items, {
+                itemId: product._id,
+                itemName: product.name,
+                itemType: product.type,
+                designNumber: product.designNumber || '',
+                quantity: 1,
+                price: 0 // Default to 0, user edits later
+            }];
+            
+            setFormData(prev => ({
+                ...prev,
+                items: updatedItems
+            }));
         }
-
-        // Generate a unique itemId using timestamp and random string
-        const itemId = `ITEM-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
-
-        const updatedItems = [...formData.items, {
-            itemId,
-            itemName: newItem.itemName,
-            itemType: newItem.itemType,
-            quantity: newItem.quantity,
-            price: newItem.price
-        }];
-        const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
-
-        setFormData(prev => ({
-            ...prev,
-            items: updatedItems,
-            totalAmount
-        }));
-
-        setNewItem({
-            itemId: '',
-            itemName: '',
-            itemType: 'MATERIAL',
-            quantity: 1,
-            price: 0,
-            size: '',
-            standard: '',
-            description: ''
-        });
     };
 
     const handleCreateItem = async () => {
@@ -216,16 +249,20 @@ export default function OrderCreate() {
             return;
         }
 
+        if (newItem.itemType === 'PRODUCT' && !newItem.standard) {
+            setError('产品类型必须填写标准');
+            return;
+        }
+
         try {
             const itemData = {
                 name: newItem.itemName,
                 type: newItem.itemType,
+                designNumber: newItem.designNumber,
                 quantity: 0, // Default quantity as per schema
-                price: undefined, // Default price as empty per schema
                 size: newItem.size,
                 standard: newItem.standard,
-                description: newItem.description,
-                orderNumber: formData.orderNumber || ''
+                description: newItem.description
             };
 
             let createdItemsList: any[] = [];
@@ -237,17 +274,12 @@ export default function OrderCreate() {
                     type: 'PRODUCT'
                 });
                 
-                const semiproductItem = await itemService.create({
-                    ...itemData,
-                    type: 'SEMI_PRODUCT'
-                });
 
-                createdItemsList = [productItem.data, semiproductItem.data];
-                setCreatedItems(prev => [...prev, ...createdItemsList]);
+
+                createdItemsList = [productItem.data];
             } else {
                 const createdItem = await itemService.create(itemData);
                 createdItemsList = [createdItem.data];
-                setCreatedItems(prev => [...prev, createdItem.data]);
             }
 
             // Upload item image if selected
@@ -269,12 +301,16 @@ export default function OrderCreate() {
             }
 
             // Add created items to order items
-            const newOrderItems = createdItemsList.map(createdItem => ({
+            // Filter to only add the item matching the requested type (e.g., don't add SEMI_PRODUCT to order if PRODUCT was requested)
+            const itemsToAdd = createdItemsList.filter(item => item.type === newItem.itemType);
+
+            const newOrderItems = itemsToAdd.map(createdItem => ({
                 itemId: createdItem._id,
                 itemName: createdItem.name,
                 itemType: createdItem.type,
-                quantity: newItem.quantity,
-                price: newItem.price || 0
+                designNumber: createdItem.designNumber || '',
+                quantity: 1, // Default quantity for order item
+                price: 0 // Default price for order item
             }));
             const updatedItems = [...formData.items, ...newOrderItems];
             const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
@@ -285,11 +321,15 @@ export default function OrderCreate() {
                 totalAmount
             }));
 
+            // Refresh products list to include the new item
+            fetchProducts();
+
             setShowItemModal(false);
             setNewItem({
                 itemId: '',
                 itemName: '',
                 itemType: 'MATERIAL',
+                designNumber: '',
                 quantity: 1,
                 price: 0,
                 size: '',
@@ -303,97 +343,6 @@ export default function OrderCreate() {
         }
     };
 
-    const handleEditItem = (item: any) => {
-        setEditingItem(item);
-        setNewItem({
-            itemId: item._id,
-            itemName: item.name,
-            itemType: item.type,
-            quantity: item.quantity,
-            price: item.price || 0,
-            size: item.size || '',
-            standard: item.standard || '',
-            description: item.description || ''
-        });
-        setShowItemModal(true);
-    };
-
-    const handleUpdateItem = async () => {
-        if (!editingItem) return;
-
-        try {
-            const updateData = {
-                name: newItem.itemName,
-                type: newItem.itemType,
-                quantity: newItem.quantity,
-                price: newItem.price,
-                size: newItem.size,
-                standard: newItem.standard,
-                description: newItem.description
-            };
-
-            await itemService.update(editingItem._id, updateData);
-
-            // Update created items list
-            setCreatedItems(prev => prev.map(item => 
-                item._id === editingItem._id ? { ...item, ...updateData } : item
-            ));
-
-            // If quantity or price changed, update order items
-            const orderItemIndex = formData.items.findIndex(item => item.itemId === editingItem._id);
-            if (orderItemIndex !== -1) {
-                const updatedOrderItems = [...formData.items];
-                updatedOrderItems[orderItemIndex] = {
-                    ...updatedOrderItems[orderItemIndex],
-                    itemName: newItem.itemName,
-                    itemType: newItem.itemType,
-                    quantity: newItem.quantity,
-                    price: newItem.price
-                };
-                
-                const totalAmount = updatedOrderItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
-                
-                setFormData(prev => ({
-                    ...prev,
-                    items: updatedOrderItems,
-                    totalAmount
-                }));
-            }
-
-            setShowItemModal(false);
-            setEditingItem(null);
-            setNewItem({
-                itemId: '',
-                itemName: '',
-                itemType: 'MATERIAL',
-                quantity: 1,
-                price: 0,
-                size: '',
-                standard: '',
-                description: ''
-            });
-        } catch (err: any) {
-            setError(err.response?.data?.message || '更新商品失败');
-        }
-    };
-
-    const handleAddExistingItem = (item: any, orderQuantity: number = 1) => {
-        const updatedItems = [...formData.items, {
-            itemId: item._id,
-            itemName: item.name,
-            itemType: item.type,
-            quantity: orderQuantity, // 使用订单中的数量，而不是商品库存数量
-            price: item.price || 0
-        }];
-        const totalAmount = updatedItems.reduce((sum, orderItem) => sum + (orderItem.quantity * orderItem.price), 0);
-
-        setFormData(prev => ({
-            ...prev,
-            items: updatedItems,
-            totalAmount
-        }));
-    };
-
     const handleUpdateItemQuantity = (index: number, newQuantity: number) => {
         if (newQuantity < 1) {
             return; // 数量不能小于1
@@ -402,6 +351,22 @@ export default function OrderCreate() {
         updatedItems[index] = {
             ...updatedItems[index],
             quantity: newQuantity
+        };
+        const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
+
+        setFormData(prev => ({
+            ...prev,
+            items: updatedItems,
+            totalAmount
+        }));
+    };
+
+    const handleUpdateItemPrice = (index: number, newPrice: number) => {
+        if (newPrice < 0) return;
+        const updatedItems = [...formData.items];
+        updatedItems[index] = {
+            ...updatedItems[index],
+            price: newPrice
         };
         const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
 
@@ -466,7 +431,7 @@ export default function OrderCreate() {
                 <Card.Body>
                     <Form onSubmit={handleSubmit}>
                         <Row>
-                            <Col md={6}>
+                            <Col md={4}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>订单号*</Form.Label>
                                     <Form.Control
@@ -478,7 +443,17 @@ export default function OrderCreate() {
                                     />
                                 </Form.Group>
                             </Col>
-                            <Col md={6}>
+                            <Col md={4}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>下单日期</Form.Label>
+                                    <Form.Control
+                                        type="date"
+                                        value={formData.receivedDate}
+                                        onChange={(e) => setFormData({ ...formData, receivedDate: e.target.value })}
+                                    />
+                                </Form.Group>
+                            </Col>
+                            <Col md={4}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>交付日期</Form.Label>
                                     <Form.Control
@@ -503,6 +478,7 @@ export default function OrderCreate() {
                                         <option value="BIDDING">投标中</option>
                                         <option value="PENDING">待处理</option>
                                         <option value="PROCESSING">处理中</option>
+                                        <option value="SHIPPED">已发货</option>
                                         <option value="CANCELLED">已取消</option>
                                         <option value="COMPLETED">已完成</option>
                                     </Form.Select>
@@ -623,7 +599,7 @@ export default function OrderCreate() {
                                 <option value="">选择客户</option>
                                 {filteredCustomers.map(customer => (
                                     <option key={customer._id} value={customer._id}>
-                                        {customer.companyName}
+                                        {customer.CompanyNickname ? `${customer.CompanyNickname} (${customer.companyName})` : customer.companyName}
                                     </option>
                                 ))}
                             </Form.Select>
@@ -645,132 +621,71 @@ export default function OrderCreate() {
                             </Col>
                         </Row>
 
-                        <h4 className="mt-4">商品明细</h4>
-                        
-                        {/* Quick Add Section */}
+                        {/* Product Selection Table */}
                         <Card className="mb-3">
-                            <Card.Header>
-                                <h5>快速添加商品到订单</h5>
+                            <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5 className="mb-0">现有产品列表</h5>
+                                <div className="d-flex gap-2">
+                                    <Form.Control
+                                        type="text"
+                                        placeholder="搜索产品..."
+                                        size="sm"
+                                        value={productSearchTerm}
+                                        onChange={(e) => setProductSearchTerm(e.target.value)}
+                                        style={{ width: '200px' }}
+                                    />
+                                    <Button variant="success" size="sm" onClick={() => setShowItemModal(true)}>
+                                        + 创建新产品
+                                    </Button>
+                                </div>
                             </Card.Header>
                             <Card.Body>
-                                <Row>
-                                    <Col md={4}>
-                                        <Form.Group className="mb-3">
-                                            <Form.Label>商品名称</Form.Label>
-                                            <Form.Control
-                                                type="text"
-                                                value={newItem.itemName}
-                                                onChange={(e) => setNewItem({ ...newItem, itemName: e.target.value })}
-                                                placeholder="输入商品名称"
-                                            />
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={2}>
-                                        <Form.Group className="mb-3">
-                                            <Form.Label>数量</Form.Label>
-                                            <Form.Control
-                                                type="number"
-                                                min="1"
-                                                value={newItem.quantity}
-                                                onChange={(e) => setNewItem({ ...newItem, quantity: parseInt(e.target.value) })}
-                                            />
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={2}>
-                                        <Form.Group className="mb-3">
-                                            <Form.Label>单价</Form.Label>
-                                            <Form.Control
-                                                type="number"
-                                                min="0"
-                                                step="0.01"
-                                                value={newItem.price}
-                                                onChange={(e) => setNewItem({ ...newItem, price: parseFloat(e.target.value) })}
-                                            />
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={4} className="d-flex align-items-end gap-2">
-                                        <Button variant="primary" onClick={handleAddItem}>
-                                            添加到订单
-                                        </Button>
-                                        <Button variant="success" onClick={() => setShowItemModal(true)}>
-                                            创建新商品
-                                        </Button>
-                                    </Col>
-                                </Row>
-                            </Card.Body>
-                        </Card>
-
-                        {/* Created Items Section */}
-                        {createdItems.length > 0 && (
-                            <Card className="mb-3">
-                                <Card.Header>
-                                    <h5>已创建的商品</h5>
-                                </Card.Header>
-                                <Card.Body>
-                                    <Table striped bordered hover>
-                                        <thead>
+                                <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                                    <Table striped bordered hover size="sm">
+                                        <thead style={{ position: 'sticky', top: 0, backgroundColor: 'white', zIndex: 1 }}>
                                             <tr>
-                                                <th>商品名称</th>
-                                                <th>类型</th>
-                                                <th>尺寸</th>
+                                                <th>名称</th>
+                                                <th>规格</th>
                                                 <th>标准</th>
-                                                <th>库存数量</th>
-                                                <th>订单数量</th>
-                                                <th>单价</th>
+                                                <th>库存</th>
                                                 <th>操作</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {createdItems.map((item, index) => (
-                                                <tr key={index}>
-                                                    <td>{item.name}</td>
-                                                    <td>{item.type}</td>
-                                                    <td>{item.size || '-'}</td>
-                                                    <td>{item.standard || '-'}</td>
-                                                    <td>{item.quantity}</td>
+                                            {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).map(product => (
+                                                <tr key={product._id}>
+                                                    <td>{product.name}</td>
+                                                    <td>{product.size || '-'}</td>
+                                                    <td>{product.standard || '-'}</td>
+                                                    <td>{product.quantity}</td>
                                                     <td>
-                                                        <Form.Control
-                                                            type="number"
-                                                            min="1"
-                                                            value={itemQuantities[item._id] || 1}
-                                                            onChange={(e) => setItemQuantities(prev => ({
-                                                                ...prev,
-                                                                [item._id]: parseInt(e.target.value) || 1
-                                                            }))}
-                                                            style={{ width: '80px' }}
-                                                        />
-                                                    </td>
-                                                    <td>${(item.price || 0).toFixed(2)}</td>
-                                                    <td>
-                                                        <Button
-                                                            variant="outline-primary"
+                                                        <Button 
+                                                            variant="outline-success" 
                                                             size="sm"
-                                                            className="me-1"
-                                                            onClick={() => handleEditItem(item)}
+                                                            onClick={() => handleAddProductToOrder(product)}
                                                         >
-                                                            编辑
-                                                        </Button>
-                                                        <Button
-                                                            variant="outline-success"
-                                                            size="sm"
-                                                            onClick={() => handleAddExistingItem(item, itemQuantities[item._id] || 1)}
-                                                        >
-                                                            添加到订单
+                                                            加入订单
                                                         </Button>
                                                     </td>
                                                 </tr>
                                             ))}
+                                            {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).length === 0 && (
+                                                <tr><td colSpan={5} className="text-center">暂无产品数据</td></tr>
+                                            )}
                                         </tbody>
                                     </Table>
-                                </Card.Body>
-                            </Card>
-                        )}
+                                </div>
+                            </Card.Body>
+                        </Card>
 
+                        <h4 className="mt-4">商品明细</h4>
+                        
                         {formData.items && formData.items.length > 0 && (
                             <Table striped bordered hover className="mt-3">
                                 <thead>
                                     <tr>
                                         <th>商品名称</th>
+                                        <th>图号</th>
                                         <th>数量</th>
                                         <th>单价</th>
                                         <th>小计</th>
@@ -784,6 +699,7 @@ export default function OrderCreate() {
                                                 {item.itemName || '未知商品'}
                                                 {item.itemType && ` (${getItemTypeLabel(item.itemType)})`}
                                             </td>
+                                            <td>{item.designNumber || '-'}</td>
                                             <td>
                                                 <Form.Control
                                                     type="number"
@@ -796,8 +712,22 @@ export default function OrderCreate() {
                                                     style={{ width: '80px' }}
                                                 />
                                             </td>
-                                            <td>${item.price.toFixed(2)}</td>
-                                            <td>${(item.quantity * item.price).toFixed(2)}</td>
+                                            <td>
+                                                <Form.Control
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={item.price}
+                                                    onChange={(e) => {
+                                                        const newPrice = parseFloat(e.target.value);
+                                                        if (!isNaN(newPrice)) {
+                                                            handleUpdateItemPrice(index, newPrice);
+                                                        }
+                                                    }}
+                                                    style={{ width: '100px' }}
+                                                />
+                                            </td>
+                                            <td>¥{(item.quantity * item.price).toFixed(2)}</td>
                                             <td>
                                                 <Button
                                                     variant="danger"
@@ -812,8 +742,8 @@ export default function OrderCreate() {
                                 </tbody>
                                 <tfoot>
                                     <tr>
-                                        <td colSpan={3} className="text-end"><strong>总金额：</strong></td>
-                                        <td colSpan={2}><strong>${formData.totalAmount?.toFixed(2)}</strong></td>
+                                        <td colSpan={4} className="text-end"><strong>总金额：</strong></td>
+                                        <td colSpan={2}><strong>¥{formData.totalAmount?.toFixed(2)}</strong></td>
                                     </tr>
                                 </tfoot>
                             </Table>
@@ -828,14 +758,26 @@ export default function OrderCreate() {
                 </Card.Body>
             </Card>
 
-            {/* Item Creation/Edit Modal */}
+            {/* Item Creation Modal */}
             <Modal show={showItemModal} onHide={() => setShowItemModal(false)} size="lg">
                 <Modal.Header closeButton>
-                    <Modal.Title>{editingItem ? '编辑商品' : '创建新商品'}</Modal.Title>
+                    <Modal.Title>创建新商品</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
                     <Form>
                         <Row>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>图号 {newItem.itemType !== 'MATERIAL' ? '*' : ''}</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={newItem.designNumber}
+                                        onChange={(e) => setNewItem({ ...newItem, designNumber: e.target.value })}
+                                        placeholder="输入图号"
+                                        required={newItem.itemType !== 'MATERIAL'}
+                                    />
+                                </Form.Group>
+                            </Col>
                             <Col md={6}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>商品名称*</Form.Label>
@@ -848,6 +790,9 @@ export default function OrderCreate() {
                                     />
                                 </Form.Group>
                             </Col>
+                        </Row>
+
+                        <Row>
                             <Col md={6}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>商品类型*</Form.Label>
@@ -859,12 +804,10 @@ export default function OrderCreate() {
                                         <option value="MATERIAL">材料</option>
                                         <option value="PRODUCT">产品</option>
                                         <option value="SEMI_PRODUCT">半成品</option>
+                                        <option value="OTHER">其他</option>
                                     </Form.Select>
                                 </Form.Group>
                             </Col>
-                        </Row>
-
-                        <Row>
                             <Col md={6}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>尺寸</Form.Label>
@@ -877,7 +820,10 @@ export default function OrderCreate() {
                                     />
                                 </Form.Group>
                             </Col>
-                            <Col md={6}>
+                        </Row>
+
+                        <Row>
+                            <Col md={12}>
                                 <Form.Group className="mb-3">
                                     <Form.Label>标准</Form.Label>
                                     <Form.Control
@@ -890,35 +836,6 @@ export default function OrderCreate() {
                                 </Form.Group>
                             </Col>
                         </Row>
-
-                        <Row>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>数量</Form.Label>
-                                    <Form.Control
-                                        type="number"
-                                        min="0"
-                                        value={newItem.quantity}
-                                        onChange={(e) => setNewItem({ ...newItem, quantity: parseInt(e.target.value) })}
-                                        placeholder="数据库默认数量"
-                                    />
-                                </Form.Group>
-                            </Col>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>单价</Form.Label>
-                                    <Form.Control
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        value={newItem.price}
-                                        onChange={(e) => setNewItem({ ...newItem, price: parseFloat(e.target.value) })}
-                                        placeholder="数据库默认价格"
-                                    />
-                                </Form.Group>
-                            </Col>
-                        </Row>
-
                         <Form.Group className="mb-3">
                             <Form.Label>描述</Form.Label>
                             <Form.Control
@@ -952,15 +869,6 @@ export default function OrderCreate() {
                             </div>
                         </Form.Group>
 
-                        <Alert variant="info">
-                            <strong>注意：</strong>
-                            <ul className="mb-0 mt-2">
-                                <li>订单号将自动设置为当前订单的订单号</li>
-                                <li>数据库中的默认数量为0，默认价格为空</li>
-                                <li>选择"产品"类型时，将同时创建产品和半成品两个商品</li>
-                                <li>编辑商品时，修改数量和价格会同步更新订单信息</li>
-                            </ul>
-                        </Alert>
                     </Form>
                 </Modal.Body>
                 <Modal.Footer>
@@ -969,10 +877,10 @@ export default function OrderCreate() {
                     </Button>
                     <Button 
                         variant="primary" 
-                        onClick={editingItem ? handleUpdateItem : handleCreateItem}
+                        onClick={handleCreateItem}
                         disabled={!newItem.itemName || !newItem.itemType}
                     >
-                        {editingItem ? '更新商品' : '创建商品'}
+                        创建商品
                     </Button>
                 </Modal.Footer>
             </Modal>

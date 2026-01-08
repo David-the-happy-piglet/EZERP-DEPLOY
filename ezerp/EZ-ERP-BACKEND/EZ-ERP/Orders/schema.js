@@ -8,6 +8,7 @@ export const OrderStatus = {
     BIDDING: 'BIDDING',
     PENDING: 'PENDING',
     PROCESSING: 'PROCESSING',
+    SHIPPED: 'SHIPPED',
     CANCELLED: 'CANCELLED',
     COMPLETED: 'COMPLETED'
 };
@@ -47,6 +48,15 @@ const orderSchema = new mongoose.Schema({
             ref: 'Item',
             required: true
         },
+        itemName: {
+            type: String,
+            required: true
+        },
+
+        designNumber: {
+            type: String,
+            required: true
+        },
         price: {      
         //unit price
             type: Number,
@@ -56,6 +66,11 @@ const orderSchema = new mongoose.Schema({
             type: Number,
             required: true,
             min: 1
+        },
+        dispatchedQuantity: {
+            type: Number,
+            default: 0,
+            min: 0
         }
     }],
     totalAmount: {
@@ -75,6 +90,11 @@ const orderSchema = new mongoose.Schema({
     shippingAddress: {
         type: String,
         required: true
+    },
+    receivedDate: {
+        type: Date,
+        get: (date) => date ? date.toISOString() : null,
+        set: (date) => date ? new Date(date) : null
     },
     dueDate: {
         type: Date,

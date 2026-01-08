@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Form, Button, Card, Row, Col, Alert, Spinner } from 'react-bootstrap';
 import { setCurrentUser } from './reducer';
 import { authService } from '../services/api';
+import { getRoleDisplay } from '../utils/translations';
 
 interface UserProfileResponse {
     user?: {
@@ -56,7 +57,7 @@ export default function Profile() {
             const userId = currentUser.id || currentUser._id;
 
             if (!userId) {
-                throw new Error('User ID is missing. Please log in again.');
+                throw new Error('用户 ID 丢失，请重新登录。');
             }
 
             await authService.updateUser(userId, {
@@ -72,7 +73,7 @@ export default function Profile() {
             // Update Redux store with the updated user
             dispatch(setCurrentUser(userData));
 
-            setMessage({ type: 'success', text: 'Profile updated successfully!' });
+            setMessage({ type: 'success', text: '个人信息更新成功！' });
             setIsEditing(false);
 
             // Clear success message after 3 seconds
@@ -83,7 +84,7 @@ export default function Profile() {
             console.error('Profile update error:', error);
             setMessage({
                 type: 'danger',
-                text: error.response?.data?.message || error.message || 'Failed to update profile'
+                text: error.response?.data?.message || error.message || '个人信息更新失败'
             });
         } finally {
             setIsLoading(false);
@@ -114,7 +115,7 @@ export default function Profile() {
                 <span style={{
                     color: '#0d6efd',
                     fontWeight: '500'
-                }}>{currentUser.role || 'N/A'}</span>
+                }}>{getRoleDisplay(currentUser.role) || '无'}</span>
             </div>
 
             {message.text && (
@@ -173,7 +174,7 @@ export default function Profile() {
                                     <Form.Label>角色</Form.Label>
                                     <Form.Control
                                         type="text"
-                                        value={currentUser.role || ''}
+                                        value={getRoleDisplay(currentUser.role) || ''}
                                         disabled
                                         className="bg-light"
                                     />
