@@ -39,8 +39,18 @@ class ItemDAO {
             if (!order) {
                 return [];
             }
+            // Get all unique design numbers from the order items
+            const designNumbers = [...new Set(order.items.map(it => it.designNumber).filter(dn => dn))];
+            // Also keep original item IDs for items without design numbers
             const itemIds = order.items.map(it => it.itemId);
-            return await Item.find({ _id: { $in: itemIds } });
+            
+            // Return items that match either the specific IDs or the design numbers
+            return await Item.find({ 
+                $or: [
+                    { _id: { $in: itemIds } },
+                    { designNumber: { $in: designNumbers } }
+                ]
+            });
         } catch (error) {
             throw new Error(`Error fetching items by order number: ${error.message}`);
         }
