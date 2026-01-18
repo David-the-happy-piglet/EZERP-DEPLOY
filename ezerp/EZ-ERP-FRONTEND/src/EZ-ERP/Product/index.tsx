@@ -272,8 +272,10 @@ export default function ProductManagement() {
                 return <Badge bg="success">产品</Badge>;
             case 'MATERIAL':
                 return <Badge bg="primary">原料</Badge>;
+            case 'CUTTING_SEMI_PRODUCT':
+                return <Badge bg="info">线切割半成品</Badge>;
             case 'SEMI_PRODUCT':
-                return <Badge bg="warning">半成品</Badge>;
+                return <Badge bg="warning">机加工半成品</Badge>;
             case 'DEFECTIVE_PRODUCT':
                 return <Badge bg="danger">不合格品</Badge>;
             case 'RESERVED_PRODUCT':
@@ -336,7 +338,8 @@ export default function ProductManagement() {
                                 <option value="">所有类型</option>
                                 <option value="PRODUCT">产品</option>
                                 <option value="MATERIAL">原料</option>
-                                <option value="SEMI_PRODUCT">半成品</option>
+                                <option value="CUTTING_SEMI_PRODUCT">线切割半成品</option>
+                                <option value="SEMI_PRODUCT">机加工半成品</option>
                                 <option value="DEFECTIVE_PRODUCT">不合格品</option>
                                 <option value="RESERVED_PRODUCT">备品</option>
                                 <option value="OTHER">其他</option>
@@ -474,7 +477,8 @@ export default function ProductManagement() {
                                     >
                                         <option value="PRODUCT">产品</option>
                                         <option value="MATERIAL">原料</option>
-                                        <option value="SEMI_PRODUCT">半成品</option>
+                                        <option value="CUTTING_SEMI_PRODUCT">线切割半成品</option>
+                                        <option value="SEMI_PRODUCT">机加工半成品</option>
                                         <option value="DEFECTIVE_PRODUCT">不合格品</option>
                                         <option value="RESERVED_PRODUCT">备品</option>
                                         <option value="OTHER">其他</option>

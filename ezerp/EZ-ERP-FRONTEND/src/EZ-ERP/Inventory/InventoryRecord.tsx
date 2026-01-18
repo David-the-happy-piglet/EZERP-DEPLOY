@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
-import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col } from 'react-bootstrap';
+import { useState, useEffect, ChangeEvent } from 'react';
+import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Modal, Form } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { inventoryRecordService, itemService } from '../services/api';
 import { Role } from '../utils/roles';
-import { QCPerformModal, QCDetailsModal } from './QCModals';
+import { SizeQCPerformModal, SizeQCDetailsModal, AppearanceQCPerformModal, AppearanceQCDetailsModal } from './QCModals';
 import type { InventoryRecord as InvRecord, Item } from './QCModals';
 
 interface InventoryRecordProps {
@@ -19,12 +19,20 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const [signingRecord, setSigningRecord] = useState<string | null>(null);
 
     // QC states
-    const [showQCModal, setShowQCModal] = useState(false);
+    const [showSizeQCModal, setShowSizeQCModal] = useState(false);
+    const [showAppearanceQCModal, setShowAppearanceQCModal] = useState(false);
     const [selectedQCRecord, setSelectedQCRecord] = useState<InvRecord | null>(null);
 
     // View QC states
-    const [showViewQCModal, setShowViewQCModal] = useState(false);
+    const [showViewSizeQCModal, setShowViewSizeQCModal] = useState(false);
+    const [showViewAppearanceQCModal, setShowViewAppearanceQCModal] = useState(false);
     const [selectedViewRecord, setSelectedViewRecord] = useState<InvRecord | null>(null);
+
+    // Edit/Delete states
+    const [showEditModal, setShowEditModal] = useState(false);
+    const [editingRecord, setEditingRecord] = useState<InvRecord | null>(null);
+    const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
 
     useEffect(() => {
         fetchRecords();
@@ -87,19 +95,76 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         }
     };
 
-    const handleOpenQCModal = (record: InvRecord) => {
+    const handleOpenSizeQCModal = (record: InvRecord) => {
         setSelectedQCRecord(record);
-        setShowQCModal(true);
+        setShowSizeQCModal(true);
     };
 
-    const handleOpenViewQCModal = (record: InvRecord) => {
-        setSelectedViewRecord(record);
-        setShowViewQCModal(true);
+    const handleOpenAppearanceQCModal = (record: InvRecord) => {
+        setSelectedQCRecord(record);
+        setShowAppearanceQCModal(true);
+    };
+
+    const handleEditRecord = (record: InvRecord) => {
+        setEditingRecord(record);
+        setShowEditModal(true);
+    };
+
+    const handleDeleteClick = (recordId: string) => {
+        setDeletingRecordId(recordId);
+        setShowDeleteConfirm(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!deletingRecordId) return;
+        try {
+            await inventoryRecordService.delete(deletingRecordId);
+            await fetchRecords();
+            setShowDeleteConfirm(false);
+            setDeletingRecordId(null);
+        } catch (err: any) {
+            console.error('Failed to delete record:', err);
+            setError('删除记录失败');
+        }
+    };
+
+    const handleEditSuccess = async () => {
+        setShowEditModal(false);
+        setEditingRecord(null);
+        await fetchRecords();
+    };
+
+    const isNoQCRequired = (record: InvRecord) => {
+        if (!record.items || record.items.length === 0) return false;
+        return record.items.every((ri: any) => {
+            const itemData = items.find((i: Item) => i._id === ri.itemId);
+            return itemData?.type === 'DEFECTIVE_PRODUCT' || itemData?.type === 'CUTTING_SEMI_PRODUCT' || itemData?.type === 'MATERIAL' || itemData?.type === 'OTHER';
+        });
+    };
+
+    const getItemTypeBadge = (type: string) => {
+        switch (type) {
+            case 'PRODUCT':
+                return <Badge bg="success" className="ms-1">成品</Badge>;
+            case 'MATERIAL':
+                return <Badge bg="primary" className="ms-1">原料</Badge>;
+            case 'SEMI_PRODUCT':
+                return <Badge bg="warning" className="ms-1">机加工半成品</Badge>;
+            case 'CUTTING_SEMI_PRODUCT':
+                return <Badge bg="info" className="ms-1">线切割半成品</Badge>;
+            case 'DEFECTIVE_PRODUCT':
+                return <Badge bg="danger" className="ms-1">不合格品</Badge>;
+            case 'RESERVED_PRODUCT':
+                return <Badge bg="info" className="ms-1">备品</Badge>;
+            default:
+                return <Badge bg="secondary" className="ms-1">{type}</Badge>;
+        }
     };
 
     const handleQCSuccess = async () => {
-            setShowQCModal(false);
-            await fetchRecords();
+        setShowSizeQCModal(false);
+        setShowAppearanceQCModal(false);
+        await fetchRecords();
         // Option: Show alert if there were rejections
     };
 
@@ -155,22 +220,25 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <th>库管确认</th>
                                     <th>创建时间</th>
                                     <th>备注</th>
-                                    {(canSign || isQC) && <th>操作</th>}
+                                    <th>操作</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {records.map((record) => (
+                                {records.map((record: InvRecord) => {
+                                    const canEditDelete = !record.SizeQChecked && !record.AppearanceQChecked && !record.signed && currentUser?.username === record.byUser;
+                                    return (
                                     <tr key={record._id}>
                                         <td>{getTypeBadge(record.type)}</td>
                                         <td>{record.byUser}</td>
                                         <td>
                                             <div>
-                                                {record.items.map((item, index) => {
-                                                    const itemData = items.find(i => i._id === item.itemId);
+                                                {record.items.map((item: any, index: number) => {
+                                                    const itemData = items.find((i: Item) => i._id === item.itemId);
                                                     return (
-                                                    <div key={index} className="small">
+                                                    <div key={index} className="small mb-1">
                                                             <strong>{itemData?.designNumber ? `[${itemData.designNumber}] ` : ''}{itemData?.name || '未知物品'}</strong>
-                                                        <span className="text-muted"> x {item.quantity}</span>
+                                                            {itemData && getItemTypeBadge(itemData.type)}
+                                                        <span className="text-muted d-block">数量: {item.quantity}</span>
                                                     </div>
                                                     );
                                                 })}
@@ -178,20 +246,47 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                         </td>
                                         <td>
                                             {record.type === 'in' ? (
-                                                record.QChecked ? (
-                                                    <div className="d-flex flex-column gap-1">
-                                                    <Badge bg="success">已质检 ({record.QCheckedBy})</Badge>
-                                                        <Button 
-                                                            variant="link" 
-                                                            size="sm" 
-                                                            className="p-0 text-decoration-none" 
-                                                            onClick={() => handleOpenViewQCModal(record)}
-                                                        >
-                                                            查看详情
-                                                        </Button>
-                                                    </div>
+                                                isNoQCRequired(record) ? (
+                                                    <Badge bg="info">无需质检入库</Badge>
                                                 ) : (
-                                                    <Badge bg="secondary">待质检</Badge>
+                                                    <div className="d-flex flex-column gap-2">
+                                                        <div>
+                                                            <small className="d-block text-muted">尺寸质检:</small>
+                                                            {record.SizeQChecked ? (
+                                                                <div className="d-flex align-items-center gap-1">
+                                                                    <Badge bg="success">已通过 ({record.SizeQCheckedBy})</Badge>
+                                                                    <Button 
+                                                                        variant="link" 
+                                                                        size="sm" 
+                                                                        className="p-0 text-decoration-none x-small" 
+                                                                        onClick={() => { setSelectedViewRecord(record); setShowViewSizeQCModal(true); }}
+                                                                    >
+                                                                        详情
+                                                                    </Button>
+                                                                </div>
+                                                            ) : (
+                                                                <Badge bg="secondary">待质检</Badge>
+                                                            )}
+                                                        </div>
+                                                        <div>
+                                                            <small className="d-block text-muted">外观质检:</small>
+                                                            {record.AppearanceQChecked ? (
+                                                                <div className="d-flex align-items-center gap-1">
+                                                                    <Badge bg="success">已通过 ({record.AppearanceQCheckedBy})</Badge>
+                                                                    <Button 
+                                                                        variant="link" 
+                                                                        size="sm" 
+                                                                        className="p-0 text-decoration-none x-small" 
+                                                                        onClick={() => { setSelectedViewRecord(record); setShowViewAppearanceQCModal(true); }}
+                                                                    >
+                                                                        详情
+                                                                    </Button>
+                                                                </div>
+                                                            ) : (
+                                                                <Badge bg="secondary">待质检</Badge>
+                                                            )}
+                                                        </div>
+                                                    </div>
                                                 )
                                             ) : (
                                                 <span className="text-muted">无需质检</span>
@@ -210,62 +305,138 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                         <td>
                                             {record.description || '-'}
                                         </td>
-                                        {(canSign || isQC) && (
-                                            <td>
-                                                <div className="d-flex gap-1 flex-column">
-                                                    {isQC && record.type === 'in' && !record.QChecked && (
+                                        <td>
+                                            <div className="d-flex gap-1 flex-column">
+                                                {canEditDelete && (
+                                                    <div className="d-flex gap-1 mb-1">
                                                         <Button
-                                                            variant="primary"
+                                                            variant="outline-warning"
                                                             size="sm"
-                                                            onClick={() => handleOpenQCModal(record)}
+                                                            onClick={() => handleEditRecord(record)}
+                                                            className="flex-grow-1"
                                                         >
-                                                            质检确认
+                                                            编辑
                                                         </Button>
-                                                    )}
-
-                                                    {canSign && !record.signed && (
-                                                    <Button
-                                                        variant="success"
-                                                        size="sm"
-                                                        onClick={() => handleSignRecord(record._id)}
-                                                            disabled={signingRecord === record._id || (record.type === 'in' && !record.QChecked)}
-                                                            title={record.type === 'in' && !record.QChecked ? '必须先经过质检' : ''}
-                                                    >
-                                                        {signingRecord === record._id ? (
-                                                            <>
-                                                                <Spinner animation="border" size="sm" className="me-1" />
-                                                                    处理中...
-                                                            </>
-                                                        ) : (
-                                                                '确认'
-                                                        )}
-                                                    </Button>
+                                                        <Button
+                                                            variant="outline-danger"
+                                                            size="sm"
+                                                            onClick={() => handleDeleteClick(record._id)}
+                                                            className="flex-grow-1"
+                                                        >
+                                                            删除
+                                                        </Button>
+                                                    </div>
                                                 )}
-                                                </div>
-                                            </td>
-                                        )}
+                                                {isQC && record.type === 'in' && !isNoQCRequired(record) && (
+                                                    <>
+                                                        {!record.SizeQChecked && (
+                                                            <Button
+                                                                variant="primary"
+                                                                size="sm"
+                                                                onClick={() => handleOpenSizeQCModal(record)}
+                                                            >
+                                                                尺寸质检
+                                                            </Button>
+                                                        )}
+                                                        {!record.AppearanceQChecked && (
+                                                            <Button
+                                                                variant="info"
+                                                                size="sm"
+                                                                className="text-white"
+                                                                onClick={() => handleOpenAppearanceQCModal(record)}
+                                                            >
+                                                                外观质检
+                                                            </Button>
+                                                        )}
+                                                    </>
+                                                )}
+
+                                                {canSign && !record.signed && (
+                                                <Button
+                                                    variant="success"
+                                                    size="sm"
+                                                    onClick={() => handleSignRecord(record._id)}
+                                                        disabled={signingRecord === record._id || (record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked))}
+                                                        title={record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked) ? '必须先经过尺寸和外观质检' : ''}
+                                                >
+                                                    {signingRecord === record._id ? (
+                                                        <>
+                                                            <Spinner animation="border" size="sm" className="me-1" />
+                                                                处理中...
+                                                        </>
+                                                        ) : (
+                                                                record.type === 'in' ? '确认入库' : '确认出库'
+                                                        )}
+                                                </Button>
+                                            )}
+                                            </div>
+                                        </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </Table>
                     )}
 
                     {/* QC Modals */}
-                    <QCPerformModal 
-                        show={showQCModal} 
-                        onHide={() => setShowQCModal(false)}
+                    <SizeQCPerformModal 
+                        show={showSizeQCModal} 
+                        onHide={() => setShowSizeQCModal(false)}
                         record={selectedQCRecord}
                         items={items}
                         currentUser={currentUser}
                         onSuccess={handleQCSuccess}
                     />
 
-                    <QCDetailsModal 
-                        show={showViewQCModal}
-                        onHide={() => setShowViewQCModal(false)}
+                    <AppearanceQCPerformModal 
+                        show={showAppearanceQCModal} 
+                        onHide={() => setShowAppearanceQCModal(false)}
+                        record={selectedQCRecord}
+                        items={items}
+                        currentUser={currentUser}
+                        onSuccess={handleQCSuccess}
+                    />
+
+                    <SizeQCDetailsModal 
+                        show={showViewSizeQCModal}
+                        onHide={() => setShowViewSizeQCModal(false)}
                         record={selectedViewRecord}
                         items={items}
                     />
+
+                    <AppearanceQCDetailsModal 
+                        show={showViewAppearanceQCModal}
+                        onHide={() => setShowViewAppearanceQCModal(false)}
+                        record={selectedViewRecord}
+                        items={items}
+                    />
+
+                    {/* Edit Modal */}
+                    <InventoryRecordEditModal
+                        show={showEditModal}
+                        onHide={() => setShowEditModal(false)}
+                        record={editingRecord}
+                        allItems={items}
+                        onSuccess={handleEditSuccess}
+                    />
+
+                    {/* Delete Confirmation Modal */}
+                    <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)}>
+                        <Modal.Header closeButton>
+                            <Modal.Title>确认删除</Modal.Title>
+                        </Modal.Header>
+                        <Modal.Body>
+                            确定要删除这条库存记录吗？此操作不可撤销。
+                        </Modal.Body>
+                        <Modal.Footer>
+                            <Button variant="secondary" onClick={() => setShowDeleteConfirm(false)}>
+                                取消
+                            </Button>
+                            <Button variant="danger" onClick={handleConfirmDelete}>
+                                确认删除
+                            </Button>
+                        </Modal.Footer>
+                    </Modal>
 
                     {/* Summary */}
                     <Row className="mt-4">
@@ -276,6 +447,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <ul className="mb-0 small text-muted">
                                         <li><strong>所有用户</strong>：可以看到系统内所有库存记录</li>
                                         <li><strong>INVENTORY</strong>：可以确认记录，确认后才会更新实际库存</li>
+                                        <li><strong>QC</strong>：负责产品尺寸及外观质检</li>
                                     </ul>
                                 </Card.Body>
                             </Card>
@@ -285,7 +457,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                 <Card.Body>
                                     <h6 className="text-muted mb-2">记录状态：</h6>
                                     <ul className="mb-0 small text-muted">
-                                        <li><Badge bg="secondary" className="me-1">待确认</Badge>：记录已创建，等待INVENTORY确认</li>
+                                        <li><Badge bg="secondary" className="me-1">待质检</Badge>：等待尺寸或外观质检通过</li>
+                                        <li><Badge bg="secondary" className="me-1">待确认</Badge>：质检通过，等待仓库管理员最终入库确认</li>
                                         <li><Badge bg="success" className="me-1">已确认</Badge>：记录已确认，库存已更新</li>
                                     </ul>
                                 </Card.Body>
@@ -295,5 +468,243 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                 </Card.Body>
             </Card>
         </Container>
+    );
+}
+
+interface InventoryRecordEditModalProps {
+    show: boolean;
+    onHide: () => void;
+    record: InvRecord | null;
+    allItems: Item[];
+    onSuccess: () => void;
+}
+
+function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }: InventoryRecordEditModalProps) {
+    const [type, setType] = useState<'in' | 'out'>('in');
+    const [orderId, setOrderId] = useState('');
+    const [description, setDescription] = useState('');
+    const [items, setItems] = useState<{ itemId: string; quantity: number }[]>([]);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [filteredItems, setFilteredItems] = useState<Item[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (show && record) {
+            setType(record.type);
+            setOrderId(record.orderId || '');
+            setDescription(record.description || '');
+            setItems(record.items.map(it => ({ itemId: it.itemId, quantity: it.quantity })));
+            setError(null);
+        }
+    }, [show, record]);
+
+    useEffect(() => {
+        if (searchTerm.trim() === '') {
+            setFilteredItems([]);
+        } else {
+            const term = searchTerm.toLowerCase();
+            const filtered = allItems.filter((item: Item) => 
+                (item.name || '').toLowerCase().includes(term) ||
+                (item.designNumber || '').toLowerCase().includes(term)
+            );
+            setFilteredItems(filtered.slice(0, 5));
+        }
+    }, [searchTerm, allItems]);
+
+    const handleAddItem = (item: Item) => {
+        if (items.some((it: any) => it.itemId === item._id)) {
+            alert('该物品已在清单中');
+            return;
+        }
+        setItems([...items, { itemId: item._id, quantity: 1 }]);
+        setSearchTerm('');
+    };
+
+    const handleRemoveItem = (itemId: string) => {
+        setItems(items.filter((it: any) => it.itemId !== itemId));
+    };
+
+    const handleQuantityChange = (itemId: string, quantity: number) => {
+        setItems(items.map((it: any) => it.itemId === itemId ? { ...it, quantity } : it));
+    };
+
+    const isOutOfStock = (itemId: string, quantity: number) => {
+        if (type === 'out') {
+            const itemData = allItems.find(i => i._id === itemId);
+            const currentStock = itemData ? itemData.quantity : 0;
+            
+            // If the original record was also an 'out' record, we need to add back its quantity
+            // to get the "actual" available stock before this record existed.
+            let availableStock = currentStock;
+            if (record && record.type === 'out') {
+                const originalItem = record.items.find(it => it.itemId === itemId);
+                if (originalItem) {
+                    availableStock += originalItem.quantity;
+                }
+            }
+            
+            return availableStock < quantity;
+        }
+        return false;
+    };
+
+    const handleSubmit = async () => {
+        if (!record) return;
+        if (items.length === 0) {
+            setError('请至少添加一个物品');
+            return;
+        }
+        if (items.some((it: any) => it.quantity <= 0)) {
+            setError('物品数量必须大于0');
+            return;
+        }
+
+        // Validate stock levels for outbound operations
+        if (type === 'out') {
+            const outOfStockItems = items.filter((it: { itemId: string; quantity: number }) => isOutOfStock(it.itemId, it.quantity));
+            if (outOfStockItems.length > 0) {
+                const itemNames = outOfStockItems.map((it: { itemId: string; quantity: number }) => {
+                    const itemData = allItems.find(i => i._id === it.itemId);
+                    return itemData?.name || '未知物品';
+                });
+                setError(`库存不足，无法进行出库操作：${itemNames.join(', ')}`);
+                return;
+            }
+        }
+
+        try {
+            setLoading(true);
+            await inventoryRecordService.update(record._id, {
+                type,
+                orderId: orderId || undefined,
+                description,
+                items
+            });
+            onSuccess();
+        } catch (err: any) {
+            console.error('Failed to update record:', err);
+            setError(err.response?.data?.message || '更新记录失败');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <Modal show={show} onHide={onHide} size="lg">
+            <Modal.Header closeButton>
+                <Modal.Title>编辑库存记录</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                {error && <Alert variant="danger">{error}</Alert>}
+                <Form>
+                    <Row>
+                        <Col md={6}>
+                            <Form.Group className="mb-3">
+                                <Form.Label>记录类型</Form.Label>
+                                <Form.Select 
+                                    value={type} 
+                                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setType(e.target.value as 'in' | 'out')}
+                                >
+                                    <option value="in">入库</option>
+                                    <option value="out">出库</option>
+                                </Form.Select>
+                            </Form.Group>
+                        </Col>
+                        <Col md={6}>
+                            <Form.Group className="mb-3">
+                                <Form.Label>关联订单号 (可选)</Form.Label>
+                                <Form.Control 
+                                    type="text" 
+                                    value={orderId} 
+                                    onChange={(e: ChangeEvent<HTMLInputElement>) => setOrderId(e.target.value)}
+                                    placeholder="请输入订单号"
+                                />
+                            </Form.Group>
+                        </Col>
+                    </Row>
+
+                    <Form.Group className="mb-3">
+                        <Form.Label>添加物品</Form.Label>
+                        <Form.Control 
+                            type="text" 
+                            placeholder="搜索图号或产品名称..." 
+                            value={searchTerm}
+                            onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchTerm(e.target.value)}
+                        />
+                        {filteredItems.length > 0 && (
+                            <Card className="mt-1 shadow-sm">
+                                <Table hover size="sm" className="mb-0">
+                                    <tbody>
+                                        {filteredItems.map((item: Item) => (
+                                            <tr key={item._id} style={{ cursor: 'pointer' }} onClick={() => handleAddItem(item)}>
+                                                <td>{item.designNumber ? `[${item.designNumber}] ` : ''}{item.name}</td>
+                                                <td className="text-end">
+                                                    <Button size="sm" variant="link" className="p-0">添加</Button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            </Card>
+                        )}
+                    </Form.Group>
+
+                    <Form.Label>物品清单</Form.Label>
+                    <Table striped bordered hover size="sm">
+                        <thead>
+                            <tr>
+                                <th>图号/名称</th>
+                                <th style={{ width: '120px' }}>数量</th>
+                                <th style={{ width: '80px' }}>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {items.map((it: { itemId: string; quantity: number }) => {
+                                const itemData = allItems.find(i => i._id === it.itemId);
+                                return (
+                                    <tr key={it.itemId}>
+                                        <td>{itemData?.designNumber ? `[${itemData.designNumber}] ` : ''}{itemData?.name || '未知'}</td>
+                                        <td>
+                                            <Form.Control 
+                                                type="number" 
+                                                size="sm" 
+                                                value={it.quantity} 
+                                                onChange={(e: ChangeEvent<HTMLInputElement>) => handleQuantityChange(it.itemId, parseInt(e.target.value) || 0)}
+                                                className={isOutOfStock(it.itemId, it.quantity) ? 'border-danger' : ''}
+                                            />
+                                            {isOutOfStock(it.itemId, it.quantity) && (
+                                                <small className="text-danger d-block">
+                                                    库存不足！
+                                                </small>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <Button variant="outline-danger" size="sm" onClick={() => handleRemoveItem(it.itemId)}>删除</Button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+
+                    <Form.Group className="mb-3">
+                        <Form.Label>备注说明</Form.Label>
+                        <Form.Control 
+                            as="textarea" 
+                            rows={3} 
+                            value={description} 
+                            onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value)}
+                        />
+                    </Form.Group>
+                </Form>
+            </Modal.Body>
+            <Modal.Footer>
+                <Button variant="secondary" onClick={onHide}>取消</Button>
+                <Button variant="primary" onClick={handleSubmit} disabled={loading}>
+                    {loading ? <Spinner animation="border" size="sm" /> : '保存更改'}
+                </Button>
+            </Modal.Footer>
+        </Modal>
     );
 }

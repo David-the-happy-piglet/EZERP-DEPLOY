@@ -50,7 +50,7 @@ export interface Order {
 export interface Item {
     _id: string;
     name: string;
-    type: 'PRODUCT' | 'MATERIAL' | 'SEMI_PRODUCT' | 'DEFECTIVE_PRODUCT' | 'RESERVED_PRODUCT' | 'OTHER';
+    type: 'PRODUCT' | 'MATERIAL' | 'SEMI_PRODUCT' | 'CUTTING_SEMI_PRODUCT' | 'DEFECTIVE_PRODUCT' | 'RESERVED_PRODUCT' | 'OTHER';
     quantity: number;
     designNumber?: string;
     size?: string;

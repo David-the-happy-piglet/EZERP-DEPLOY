@@ -32,6 +32,7 @@ interface Task {
     outsourcing?: boolean;
     outsourcingCompany?: string;
     outsourcingContact?: string;
+    updatedAt?: string;
 }
 
 interface User {
@@ -44,8 +45,7 @@ export default function Tasks() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
     const navigate = useNavigate();
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
-    const isAdmin = hasAnyRole(currentUser, Role.ADMIN);
-    const canCreateTask = currentUser && ['ADMIN', 'PMANAGER'].includes(currentUser.role);
+    const canManage = hasAnyRole(currentUser, Role.ADMIN, Role.PMANAGER);
 
     const [tasks, setTasks] = useState<Task[]>([]);
     const [users, setUsers] = useState<User[]>([]);
@@ -290,7 +290,7 @@ export default function Tasks() {
                     <Button variant="secondary" className="me-2" onClick={() => navigate('/EZERP/PM')}>
                         返回项目管理
                     </Button>
-                    {canCreateTask && (
+                    {canManage && (
                         <Button variant="primary" onClick={handleCreateTask}>
                             创建新任务
                         </Button>
@@ -318,6 +318,7 @@ export default function Tasks() {
                                     <th>指派给</th>
                                     <th>创建时间</th>
                                     <th>截止日期</th>
+                                    <th>完成时间</th>
                                     <th>优先级</th>
                                     <th>状态</th>
                                     <th>操作</th>
@@ -355,6 +356,11 @@ export default function Tasks() {
                                         <td>{getUserName(task.assignedTo)}</td>
                                         <td>{new Date(task.postDate).toLocaleDateString()}</td>
                                         <td>{new Date(task.dueDate).toLocaleDateString()}</td>
+                                        <td>
+                                            {task.status === 'completed' && task.updatedAt 
+                                                ? new Date(task.updatedAt).toLocaleDateString() 
+                                                : '-'}
+                                        </td>
                                         <td>{getPriorityBadge(task.priority)}</td>
                                         <td>{getStatusBadge(task.status)}</td>
                                         <td>
@@ -366,7 +372,7 @@ export default function Tasks() {
                                             >
                                                 查看详情
                                             </Button>
-                                            {isAdmin && (
+                                            {canManage && (
                                                 <>
                                                     <Button
                                                         variant="outline-warning"

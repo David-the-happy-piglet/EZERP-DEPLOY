@@ -1,6 +1,7 @@
 import Item from './model.js';
 import { deleteFile, ensureItemFolder } from '../utils/fileStorage.js';
 import { v4 as uuidv4 } from 'uuid';
+import mongoose from 'mongoose';
 
 class ItemDAO {
     async createItem(itemData) {
@@ -31,13 +32,19 @@ class ItemDAO {
             throw new Error(`Error fetching item: ${error.message}`);
         }
     }
-    // async getItemsByOrderNumber(orderNumber) {
-    //     try {
-    //         return await Item.find({ orderNumber }).sort({ createdAt: -1 });
-    //     } catch (error) {
-    //         throw new Error(`Error fetching items by order id: ${error.message}`);
-    //     }
-    // }
+    async getItemsByOrderNumber(orderNumber) {
+        try {
+            const Order = mongoose.model('Order');
+            const order = await Order.findOne({ orderNumber });
+            if (!order) {
+                return [];
+            }
+            const itemIds = order.items.map(it => it.itemId);
+            return await Item.find({ _id: { $in: itemIds } });
+        } catch (error) {
+            throw new Error(`Error fetching items by order number: ${error.message}`);
+        }
+    }
     async updateItem(id, itemData) {
         try {
             // If designNumber is being updated, ensure the new folder exists

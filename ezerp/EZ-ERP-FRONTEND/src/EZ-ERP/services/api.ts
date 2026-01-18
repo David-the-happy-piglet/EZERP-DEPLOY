@@ -297,20 +297,27 @@ export const inventoryRecordService = {
         orderId?: string;
     }) => api.post('/inventory-records', recordData),
     update: (id: string, recordData: {
-        quantity?: number;
+        items?: Array<{ itemId: string; quantity: number }>;
         type?: 'in' | 'out';
         description?: string;
+        orderId?: string;
         signed?: boolean;
         signedBy?: string;
     }) => api.put(`/inventory-records/${id}`, recordData),
     sign: (id: string, signedBy: string) => api.patch(`/inventory-records/${id}/sign`, { signedBy }),
-    qcCheck: (id: string, qcData: {
+    sizeQCCheck: (id: string, qcData: {
         qcUser: string;
         items: Array<{ itemId: string; quantity: number }>;
         rejectedItems?: Array<{ itemName: string; designNumber: string; rejectedQuantity: number; reason: string }>;
         description?: string;
         filePath?: string;
     }) => api.patch(`/inventory-records/${id}/qc-check`, qcData),
+    appearanceQCCheck: (id: string, qcData: {
+        qcUser: string;
+        items: Array<{ itemId: string; quantity: number }>;
+        rejectedItems?: Array<{ itemName: string; designNumber: string; rejectedQuantity: number; reason: string }>;
+        description?: string;
+    }) => api.patch(`/inventory-records/${id}/appearance-qc-check`, qcData),
     uploadQCReport: (id: string, file: File) => {
         const formData = new FormData();
         formData.append('file', file);

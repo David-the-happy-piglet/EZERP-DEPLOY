@@ -112,6 +112,19 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             return;
         }
 
+        // Validate stock levels for outbound operations
+        if (type === 'out') {
+            const outOfStockItems = inventoryItems.filter(invItem => isOutOfStock(invItem.itemId, invItem.quantity));
+            if (outOfStockItems.length > 0) {
+                const itemNames = outOfStockItems.map(invItem => {
+                    const itemData = items.find(i => i._id === invItem.itemId);
+                    return itemData?.name || '未知物品';
+                });
+                setError(`库存不足，无法进行出库操作：${itemNames.join(', ')}`);
+                return;
+            }
+        }
+
         try {
             setLoading(true);
             setError(null);
@@ -127,10 +140,15 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             await inventoryRecordService.create(recordData);
 
             // Create message notification
+            const itemsWithDetails = inventoryItems.map(invItem => {
+                const itemData = items.find(i => i._id === invItem.itemId);
+                return `${itemData?.name || '未知'} (图号: ${itemData?.designNumber || '-'}) [${getItemTypeDisplay(itemData?.type || '')}] x ${invItem.quantity}`;
+            });
+
             const messageData = {
                 messageType: 'inventory record' as const,
                 messageTitle: `${currentUser.username} 进行了${type === 'in' ? '入库' : '出库'}操作`,
-                messageContent: `操作包含 ${inventoryItems.length} 个物品${description ? `，备注：${description}` : ''}`,
+                messageContent: `操作包含以下物品：\n${itemsWithDetails.join('\n')}${description ? `\n\n备注：${description}` : ''}`,
                 postedBy: currentUser.username
             };
 
@@ -174,8 +192,10 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                 return '产品';
             case 'MATERIAL':
                 return '原料';
+            case 'CUTTING_SEMI_PRODUCT':
+                return '线切割半成品';
             case 'SEMI_PRODUCT':
-                return '半成品';
+                return '机加工半成品';
             case 'DEFECTIVE_PRODUCT':
                 return '不合格品';
             case 'RESERVED_PRODUCT':

@@ -28,16 +28,30 @@ const inventoryRecordSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
-    QChecked: {
+    SizeQChecked: {
         type: Boolean,
         required: true,
         default: false
     },
-    QCheckedBy: {
+    SizeQCheckedBy: {
         type: String,
         ref: 'User',
     },
-    QCheckedAt: {
+    SizeQCheckedAt: {
+        type: Date,
+        required: true,
+        default: Date.now
+    },
+    AppearanceQChecked: {
+        type: Boolean,
+        required: true,
+        default: false
+    },
+    AppearanceQCheckedBy: {
+        type: String,
+        ref: 'User',
+    },
+    AppearanceQCheckedAt: {
         type: Date,
         required: true,
         default: Date.now
@@ -58,10 +72,24 @@ const inventoryRecordSchema = new mongoose.Schema({
         type: String,
         required: false
     },
-    QCDescription: {
+    SizeQCDescription: {
         type: String,
         required: false
     },
+    SizeRejectedItems: [{
+        itemId: String,
+        quantity: Number,
+        reason: String
+    }],
+    AppearanceQCDescription: {
+        type: String,
+        required: false
+    },
+    AppearanceRejectedItems: [{
+        itemId: String,
+        quantity: Number,
+        reason: String
+    }],
     orderId: {
         type: String,
         ref: 'Order',

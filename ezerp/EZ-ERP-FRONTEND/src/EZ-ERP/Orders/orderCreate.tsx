@@ -801,9 +801,12 @@ export default function OrderCreate() {
                                         onChange={(e) => setNewItem({ ...newItem, itemType: e.target.value })}
                                         required
                                     >
-                                        <option value="MATERIAL">材料</option>
+                                        <option value="MATERIAL">原料</option>
                                         <option value="PRODUCT">产品</option>
-                                        <option value="SEMI_PRODUCT">半成品</option>
+                                        <option value="CUTTING_SEMI_PRODUCT">线切割半成品</option>
+                                        <option value="SEMI_PRODUCT">机加工半成品</option>
+                                        <option value="DEFECTIVE_PRODUCT">不合格品</option>
+                                        <option value="RESERVED_PRODUCT">备品</option>
                                         <option value="OTHER">其他</option>
                                     </Form.Select>
                                 </Form.Group>

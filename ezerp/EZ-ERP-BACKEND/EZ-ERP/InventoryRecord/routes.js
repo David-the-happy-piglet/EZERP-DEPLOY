@@ -375,12 +375,32 @@ router.patch('/:id/sign', async (req, res) => {
             });
         }
 
+        // Check if the operation would result in negative stock for outbound records
+        if (record.type === 'out') {
+            for (const item of record.items) {
+                const itemData = await itemDAO.getItemById(item.itemId);
+                if (!itemData || itemData.quantity < item.quantity) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `库存不足，无法进行出库操作：${itemData ? itemData.name : '未知物品'}`
+                    });
+                }
+            }
+        }
+
         // Check if QC is required (for stock-ins)
-        if (record.type === 'in' && !record.QChecked) {
-            return res.status(400).json({
-                success: false,
-                message: 'This stock-in record must be quality checked (QC) before it can be signed.'
-            });
+        if (record.type === 'in' && (!record.SizeQChecked || !record.AppearanceQChecked)) {
+            // Check if ALL items in this record are types that don't need QC
+            const itemDetails = await Promise.all(record.items.map(item => itemDAO.getItemById(item.itemId)));
+            const noQCRequiredTypes = ['DEFECTIVE_PRODUCT', 'CUTTING_SEMI_PRODUCT', 'MATERIAL','OTHER'];
+            const allNoQCRequired = itemDetails.every(item => item && noQCRequiredTypes.includes(item.type));
+            
+            if (!allNoQCRequired) {
+                return res.status(400).json({
+                    success: false,
+                    message: '该入库记录必须完成尺寸质检和外观质检后才能确认。'
+                });
+            }
         }
 
         const updatedRecord = await inventoryRecordDAO.signInventoryRecord(req.params.id, signedBy);
@@ -404,12 +424,33 @@ router.patch('/:id/sign', async (req, res) => {
             try {
                 const order = await orderDAO.updateDispatchedQuantities(updatedRecord.orderId, updatedRecord.items);
                 
+                // Fetch item details for the message
+                const itemDetailsPromises = updatedRecord.items.map(async (item) => {
+                    try {
+                        const itemData = await itemDAO.getItemById(item.itemId);
+                        const typeLabels = {
+                            'PRODUCT': '成品',
+                            'MATERIAL': '原料',
+                            'CUTTING_SEMI_PRODUCT': '线切割半成品',
+                            'SEMI_PRODUCT': '机加工半成品',
+                            'DEFECTIVE_PRODUCT': '不合格品',
+                            'RESERVED_PRODUCT': '备品',
+                            'OTHER': '其他'
+                        };
+                        const typeLabel = typeLabels[itemData.type] || itemData.type;
+                        return `${itemData.name} (图号: ${itemData.designNumber || '-'}) [${typeLabel}] x ${item.quantity}`;
+                    } catch (err) {
+                        return `物品ID: ${item.itemId} x ${item.quantity}`;
+                    }
+                });
+                const itemsList = await Promise.all(itemDetailsPromises);
+
                 // Create message notification for confirmed shipment
                 const messageData = {
                     _id: `MSG-${Date.now()}`,
                     messageType: 'order dispatch',
                     messageTitle: `${signedBy} 确认了订单发货`,
-                    messageContent: `订单号: ${order.orderNumber} 的发货申请已确认完成。`,
+                    messageContent: `订单号: ${order.orderNumber} 的发货申请已确认完成。\n\n发货清单：\n${itemsList.join('\n')}`,
                     postedBy: signedBy,
                     orderRelated: true,
                     orderNumber: order.orderNumber
@@ -434,8 +475,8 @@ router.patch('/:id/sign', async (req, res) => {
     }
 });
 
-// QC check inventory record
-router.patch('/:id/qc-check', verifyRole([UserRole.QC]), async (req, res) => {
+// Size QC check inventory record
+router.patch('/:id/qc-check', verifyRole([UserRole.QC, UserRole.ADMIN]), async (req, res) => {
     try {
         const { qcUser, items, rejectedItems, description, filePath } = req.body;
         
@@ -446,51 +487,22 @@ router.patch('/:id/qc-check', verifyRole([UserRole.QC]), async (req, res) => {
             });
         }
 
-        const record = await inventoryRecordDAO.qcCheckInventoryRecord(req.params.id, { 
+        const record = await inventoryRecordDAO.sizeQCCheckInventoryRecord(req.params.id, { 
             qcUser, 
             items, 
+            rejectedItems,
             filePath, 
             QCDescription: description 
         });
 
-        // Create QC check notification message
-        const totalChecked = items.reduce((sum, item) => sum + item.quantity, 0) + 
-                            (rejectedItems ? rejectedItems.reduce((sum, item) => sum + (parseInt(item.rejectedQuantity) || 0), 0) : 0);
-        const totalRejected = rejectedItems ? rejectedItems.reduce((sum, item) => sum + (parseInt(item.rejectedQuantity) || 0), 0) : 0;
-
-        let orderNumber = record.orderId;
-        if (record.orderId) {
-            const order = await orderDAO.getOrderById(record.orderId);
-            if (order) orderNumber = order.orderNumber;
+        // Check if both QCs are complete to send message
+        if (record.SizeQChecked && record.AppearanceQChecked) {
+            await sendCombinedQCMessage(record, rejectedItems, 'size');
         }
-
-        const messageData = {
-            _id: `MSG-${Date.now()}`,
-            messageType: 'qc check',
-            messageTitle: `入库记录质检完成 - ${record.byUser} 的申请`,
-            messageContent: `本次共质检产品 ${totalChecked} 件，发现不合格品 ${totalRejected} 件。`,
-            postedBy: qcUser,
-            orderRelated: !!record.orderId,
-            orderNumber: orderNumber
-        };
-
-        if (totalRejected > 0) {
-            const rejectedDetails = rejectedItems.map(item => 
-                `${item.itemName} (图号: ${item.designNumber}): 不合格 ${item.rejectedQuantity} 件, 原因: ${item.reason || '无'}`
-            ).join('\n');
-            messageData.messageContent += `\n\n不合格详情：\n${rejectedDetails}`;
-            messageData.messageTitle += ' (发现不合格品)';
-        }
-
-        if (description) {
-            messageData.messageContent += `\n\n质检备注：${description}`;
-        }
-
-        await messageDAO.createMessage(messageData);
 
         res.json({
             success: true,
-            message: 'QC check completed successfully',
+            message: 'Size QC check completed successfully',
             data: record
         });
     } catch (error) {
@@ -500,6 +512,102 @@ router.patch('/:id/qc-check', verifyRole([UserRole.QC]), async (req, res) => {
         });
     }
 });
+
+// Appearance QC check inventory record
+router.patch('/:id/appearance-qc-check', verifyRole([UserRole.QC, UserRole.ADMIN]), async (req, res) => {
+    try {
+        const { qcUser, items, rejectedItems, description } = req.body;
+        
+        if (!qcUser || !items || !Array.isArray(items)) {
+            return res.status(400).json({
+                success: false,
+                message: 'qcUser and items (array) are required'
+            });
+        }
+
+        const record = await inventoryRecordDAO.appearanceQCCheckInventoryRecord(req.params.id, { 
+            qcUser, 
+            items, 
+            rejectedItems,
+            description 
+        });
+
+        // Check if both QCs are complete to send message
+        if (record.SizeQChecked && record.AppearanceQChecked) {
+            await sendCombinedQCMessage(record, rejectedItems, 'appearance');
+        }
+
+        res.json({
+            success: true,
+            message: 'Appearance QC check completed successfully',
+            data: record
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+async function sendCombinedQCMessage(record, currentRejectedItems, currentStep) {
+    try {
+        let orderNumber = record.orderId;
+        if (record.orderId) {
+            const order = await orderDAO.getOrderById(record.orderId);
+            if (order) orderNumber = order.orderNumber;
+        }
+
+        const messageData = {
+            _id: `MSG-${Date.now()}`,
+            messageType: 'qc check',
+            messageTitle: `入库记录质检全流程完成 - ${record.byUser} 的申请`,
+            messageContent: `该入库记录已完成尺寸质检和外观质检。\n\n` +
+                           `尺寸质检人: ${record.SizeQCheckedBy}\n` +
+                           `外观质检人: ${record.AppearanceQCheckedBy}\n\n`,
+            postedBy: record.SizeQCheckedBy === record.AppearanceQCheckedBy ? record.SizeQCheckedBy : `${record.SizeQCheckedBy}/${record.AppearanceQCheckedBy}`,
+            orderRelated: !!record.orderId,
+            orderNumber: orderNumber
+        };
+
+        if (record.SizeQCDescription) {
+            messageData.messageContent += `尺寸质检备注: ${record.SizeQCDescription}\n`;
+        }
+        if (record.AppearanceQCDescription) {
+            messageData.messageContent += `外观质检备注: ${record.AppearanceQCDescription}\n`;
+        }
+
+        // Note: rejectedItems is only what was rejected in the CURRENT step.
+        // If we want a full history of rejections, we'd need to store that in the record.
+        // For now, we'll just indicate if the final step had rejections or just list the final items.
+        // Fetch item details for names/design numbers
+        const finalItemsPromises = record.items.map(async (item) => {
+            try {
+                const itemData = await itemDAO.getItemById(item.itemId);
+                const typeLabels = {
+                    'PRODUCT': '成品',
+                    'MATERIAL': '原料',
+                    'CUTTING_SEMI_PRODUCT': '线切割半成品',
+                    'SEMI_PRODUCT': '机加工半成品',
+                    'DEFECTIVE_PRODUCT': '不合格品',
+                    'RESERVED_PRODUCT': '备品',
+                    'OTHER': '其他'
+                };
+                const typeLabel = typeLabels[itemData.type] || itemData.type;
+                return `${itemData.name} (图号: ${itemData.designNumber || '-'}) [${typeLabel}]: 最终合格数量 ${item.quantity}`;
+            } catch (err) {
+                return `物品ID: ${item.itemId}: 最终合格数量 ${item.quantity}`;
+            }
+        });
+
+        const finalItemsList = await Promise.all(finalItemsPromises);
+        messageData.messageContent += `\n最终合格入库物品清单：\n${finalItemsList.join('\n')}`;
+
+        await messageDAO.createMessage(messageData);
+    } catch (error) {
+        console.error('Error sending combined QC message:', error);
+    }
+}
 
 // Upload QC report
 router.post('/:id/upload-qc-report', upload.single('file'), async (req, res) => {

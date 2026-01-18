@@ -20,6 +20,7 @@ interface Task {
     priority: 'low' | 'medium' | 'high';
     orderRelated: boolean;
     orderNumber?: string;
+    updatedAt?: string;
 }
 
 interface User {
@@ -40,7 +41,7 @@ export default function ProjectManagement() {
     const [error, setError] = useState<string | null>(null);
     const [taskError, setTaskError] = useState<string | null>(null);
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
-    const isAdmin = hasAnyRole(currentUser, Role.ADMIN);
+    const canManage = hasAnyRole(currentUser, Role.ADMIN, Role.PMANAGER);
     const navigate = useNavigate();
 
     // For task details modal
@@ -356,6 +357,10 @@ export default function ProjectManagement() {
         navigate(`/EZERP/PM/${orderNumber}/Tasks`);
     };
 
+    const handleProductionClick = (orderNumber: string) => {
+        navigate(`/EZERP/PM/${orderNumber}/Production`);
+    };
+
     const handleViewTaskDetails = (taskId: string) => {
         const task = tasks.find(t => t._id === taskId);
         if (!task) return;
@@ -496,7 +501,7 @@ export default function ProjectManagement() {
                                                     <td>{order.orderNumber}</td>
                                                     <td>{new Date(order.dueDate).toLocaleDateString()}</td>
                                                     <td>
-                                                        {isAdmin ? (
+                                                        {canManage ? (
                                                             <Form.Select
                                                                 value={order.status}
                                                                 onChange={(e) => handleStatusChange(order._id, e.target.value, order.orderNumber)}
@@ -529,14 +534,22 @@ export default function ProjectManagement() {
                                                             className="me-2"
                                                             onClick={() => handleOrderClick(order.orderNumber)}
                                                         >
-                                                            查看详情
+                                                            订单概览
                                                         </Button>
                                                         <Button
                                                             variant="info"
                                                             size="sm"
+                                                            className="me-2"
                                                             onClick={() => handleTasksClick(order.orderNumber)}
                                                         >
-                                                            任务
+                                                            任务列表
+                                                        </Button>
+                                                        <Button
+                                                            variant="success"
+                                                            size="sm"
+                                                            onClick={() => handleProductionClick(order.orderNumber)}
+                                                        >
+                                                            生产进度
                                                         </Button>
                                                     </td>
                                                 </tr>
@@ -620,7 +633,7 @@ export default function ProjectManagement() {
                                         >
                                             清空筛选
                                         </Button>
-                                        {isAdmin && (
+                                        {canManage && (
                                             <Button
                                                 variant="primary"
                                                 onClick={handleCreateTask}
@@ -637,7 +650,7 @@ export default function ProjectManagement() {
                                     <Table striped bordered hover responsive>
                                         <thead>
                                             <tr>
-                                                <th style={{ width: '40px' }}>OS</th>
+                                                <th>订单号</th>
                                                 <th>标题</th>
                                                 <th>来自</th>
                                                 <th>指派给</th>
@@ -653,6 +666,7 @@ export default function ProjectManagement() {
                                                 >
                                                     截止日期{getSortIcon('dueDate')}
                                                 </th>
+                                                <th>完成时间</th>
                                                 <th>优先级</th>
                                                 <th>状态</th>
                                                 <th>操作</th>
@@ -661,21 +675,13 @@ export default function ProjectManagement() {
                                         <tbody>
                                             {filteredTasks.length === 0 ? (
                                                 <tr>
-                                                    <td colSpan={9} className="text-center">No active tasks found</td>
+                                                    <td colSpan={10} className="text-center">No active tasks found</td>
                                                 </tr>
                                             ) : (
                                                 filteredTasks.map(task => (
                                                     <tr key={task._id} className={getTaskRowClassName(task)}>
-                                                        <td className="text-center">
-                                                            {task.orderRelated && (
-                                                                <div style={{
-                                                                    width: '12px',
-                                                                    height: '12px',
-                                                                    borderRadius: '50%',
-                                                                    backgroundColor: '#28a745',
-                                                                    margin: '0 auto'
-                                                                }}></div>
-                                                            )}
+                                                        <td>
+                                                            {task.orderNumber || '-'}
                                                         </td>
                                                         <td>
                                                             {task.title}
@@ -684,6 +690,11 @@ export default function ProjectManagement() {
                                                         <td>{task.assignedTo}</td>
                                                         <td>{new Date(task.postDate).toLocaleDateString()}</td>
                                                         <td>{new Date(task.dueDate).toLocaleDateString()}</td>
+                                                        <td>
+                                                            {task.status === 'completed' && task.updatedAt 
+                                                                ? new Date(task.updatedAt).toLocaleDateString() 
+                                                                : '-'}
+                                                        </td>
                                                         <td>{getPriorityBadge(task.priority)}</td>
                                                         <td>{getStatusBadge(task.status)}</td>
                                                         <td>
@@ -695,7 +706,17 @@ export default function ProjectManagement() {
                                                             >
                                                                 查看详情
                                                             </Button>
-                                                            {isAdmin && (
+                                                            {task.orderNumber && (
+                                                                <Button
+                                                                    variant="outline-success"
+                                                                    size="sm"
+                                                                    className="me-1"
+                                                                    onClick={() => handleProductionClick(task.orderNumber!)}
+                                                                >
+                                                                    生产进度
+                                                                </Button>
+                                                            )}
+                                                            {canManage && (
                                                                 <>
                                                                     <Button
                                                                         variant="outline-warning"

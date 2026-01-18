@@ -9,6 +9,7 @@ import ProtectedRoute from "./Login/ProtectedRoute";
 import HumanResource from "./HumanResource";
 import ProjectManagement from "./PM";
 import Tasks from "./PM/Tasks";
+import ProductionProgress from "./PM/ProductionProgress";
 import Inventory from "./Inventory";
 import './style.css';
 import OrderCreate from "./Orders/orderCreate";
@@ -37,6 +38,7 @@ export default function EZ_ERP() {
                         <Route path="Orders/new" element={<ProtectedRoute><OrderCreate /></ProtectedRoute>} />
                         <Route path="PM" element={<ProtectedRoute><ProjectManagement /></ProtectedRoute>} />
                         <Route path="PM/:orderNumber/Tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
+                        <Route path="PM/:orderNumber/Production" element={<ProtectedRoute><ProductionProgress /></ProtectedRoute>} />
                         <Route path="Customers/*" element={<ProtectedRoute><Customer /></ProtectedRoute>} />
                         <Route path="Product" element={<ProtectedRoute><ProductManagement /></ProtectedRoute>} />
                         <Route path="Account/*" element={<ProtectedRoute><Account /></ProtectedRoute>} />

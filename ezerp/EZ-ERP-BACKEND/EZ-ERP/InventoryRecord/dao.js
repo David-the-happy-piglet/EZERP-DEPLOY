@@ -173,31 +173,76 @@ class InventoryRecordDAO {
         }
     }
 
-    // QC check inventory record
-    async qcCheckInventoryRecord(id, { qcUser, items, filePath, QCDescription }) {
+    // Size QC check inventory record
+    async sizeQCCheckInventoryRecord(id, { qcUser, items, rejectedItems, filePath, QCDescription }) {
         try {
-            const record = await InventoryRecord.findById(id);
-            if (!record) throw new Error('Inventory record not found');
+            const updateData = {
+                items: items.map(item => ({
+                    itemId: item.itemId,
+                    quantity: item.quantity
+                })),
+                SizeRejectedItems: rejectedItems ? rejectedItems.map(item => ({
+                    itemId: item.itemId,
+                    quantity: item.rejectedQuantity,
+                    reason: item.reason
+                })) : [],
+                SizeQChecked: true,
+                SizeQCheckedBy: qcUser,
+                SizeQCheckedAt: new Date()
+            };
 
-            // Update quantities to only include passed items
-            record.items = items.map(item => ({
-                itemId: item.itemId,
-                quantity: item.quantity
-            }));
-
-            record.QChecked = true;
-            record.QCheckedBy = qcUser;
-            record.QCheckedAt = new Date();
             if (filePath) {
-                record.filePath = filePath;
+                updateData.filePath = filePath;
             }
             if (QCDescription) {
-                record.QCDescription = QCDescription;
+                updateData.SizeQCDescription = QCDescription;
             }
 
-            return await record.save();
+            const record = await InventoryRecord.findByIdAndUpdate(
+                id,
+                { $set: updateData },
+                { new: true, runValidators: true }
+            );
+
+            if (!record) throw new Error('Inventory record not found');
+            return record;
         } catch (error) {
-            throw new Error(`Error performing QC check: ${error.message}`);
+            throw new Error(`Error performing Size QC check: ${error.message}`);
+        }
+    }
+
+    // Appearance QC check inventory record
+    async appearanceQCCheckInventoryRecord(id, { qcUser, items, rejectedItems, description }) {
+        try {
+            const updateData = {
+                items: items.map(item => ({
+                    itemId: item.itemId,
+                    quantity: item.quantity
+                })),
+                AppearanceRejectedItems: rejectedItems ? rejectedItems.map(item => ({
+                    itemId: item.itemId,
+                    quantity: item.rejectedQuantity,
+                    reason: item.reason
+                })) : [],
+                AppearanceQChecked: true,
+                AppearanceQCheckedBy: qcUser,
+                AppearanceQCheckedAt: new Date()
+            };
+
+            if (description) {
+                updateData.AppearanceQCDescription = description;
+            }
+
+            const record = await InventoryRecord.findByIdAndUpdate(
+                id,
+                { $set: updateData },
+                { new: true, runValidators: true }
+            );
+
+            if (!record) throw new Error('Inventory record not found');
+            return record;
+        } catch (error) {
+            throw new Error(`Error performing Appearance QC check: ${error.message}`);
         }
     }
 

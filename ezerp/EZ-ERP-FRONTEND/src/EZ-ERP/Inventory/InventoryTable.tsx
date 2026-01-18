@@ -19,7 +19,7 @@ interface Item {
     createdAt: string;
 }
 
-type SortField = 'name' | 'type' | 'quantity' | 'createdAt';
+type SortField = 'name' | 'type' | 'quantity';
 type SortDirection = 'asc' | 'desc';
 
 export default function InventoryTable({ onBack }: InventoryTableProps) {
@@ -99,10 +99,6 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                     aValue = a.quantity;
                     bValue = b.quantity;
                     break;
-                case 'createdAt':
-                    aValue = new Date(a.createdAt).getTime();
-                    bValue = new Date(b.createdAt).getTime();
-                    break;
                 default:
                     return 0;
             }
@@ -135,8 +131,14 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                 return <Badge bg="success">产品</Badge>;
             case 'MATERIAL':
                 return <Badge bg="primary">原料</Badge>;
+            case 'CUTTING_SEMI_PRODUCT':
+                return <Badge bg="info">线切割半成品</Badge>;
             case 'SEMI_PRODUCT':
-                return <Badge bg="warning">半成品</Badge>;
+                return <Badge bg="warning">机加工半成品</Badge>;
+            case 'DEFECTIVE_PRODUCT':
+                return <Badge bg="danger">不合格品</Badge>;
+            case 'RESERVED_PRODUCT':
+                return <Badge bg="secondary">备品</Badge>;
             case 'OTHER':
                 return <Badge bg="info">其他</Badge>;
             default:
@@ -253,7 +255,10 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                         <option key={type} value={type}>
                                             {type === 'PRODUCT' ? '产品' : 
                                              type === 'MATERIAL' ? '原料' : 
-                                             type === 'SEMI_PRODUCT' ? '半成品' : 
+                                             type === 'SEMI_PRODUCT' ? '机加工半成品' : 
+                                             type === 'CUTTING_SEMI_PRODUCT' ? '线切割半成品' : 
+                                             type === 'DEFECTIVE_PRODUCT' ? '不合格品' :
+                                             type === 'RESERVED_PRODUCT' ? '备品' :
                                              type === 'OTHER' ? '其他' : type}
                                         </option>
                                     ))}
@@ -298,12 +303,6 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                     </th>
                                     <th>规格</th>
                                     <th>标准</th>
-                                    <th 
-                                        onClick={() => handleSort('createdAt')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        创建时间{getSortIcon('createdAt')}
-                                    </th>
                                     <th>描述</th>
                                 </tr>
                             </thead>
@@ -321,9 +320,6 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                         <td>{getQuantityBadge(item.quantity)}</td>
                                         <td>{item.size || '-'}</td>
                                         <td>{item.standard || '-'}</td>
-                                        <td>
-                                            {new Date(item.createdAt).toLocaleDateString()}
-                                        </td>
                                         <td>
                                             {item.description ? (
                                                 <span title={item.description}>
