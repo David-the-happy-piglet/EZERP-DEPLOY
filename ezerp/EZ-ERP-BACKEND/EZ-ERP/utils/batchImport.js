@@ -3,7 +3,41 @@ import { v4 as uuidv4 } from 'uuid';
 import Item from '../Items/model.js';
 import Customer from '../Customers/model.js';
 import Order from '../Orders/model.js';
-import { ensureItemFolder } from './fileStorage.js';
+import { ensureItemFolder, ensureOrderFolder } from './fileStorage.js';
+import { normalizeProductVersion, versionQuery } from './productVersion.js';
+
+function shouldCreateMachiningSemiProduct(value) {
+    if (value === undefined || value === null || value === '') return true;
+    if (typeof value === 'boolean') return value;
+    const normalized = String(value).trim().toLowerCase();
+    return !['false', '0', 'no', 'n', '否', '无', '没有', '不需要'].includes(normalized);
+}
+
+async function createMachiningSemiProductIfNeeded(product, row) {
+    if (!product || product.type !== 'PRODUCT' || !product.designNumber) return;
+    if (!shouldCreateMachiningSemiProduct(row['是否有机加工半成品'])) return;
+
+    const existingSemi = await Item.findOne({
+        designNumber: product.designNumber,
+        type: 'SEMI_PRODUCT',
+        ...versionQuery(product.version)
+    });
+    if (existingSemi) return;
+
+    const semiProduct = new Item({
+        _id: uuidv4(),
+        name: product.name,
+        designNumber: product.designNumber,
+        version: normalizeProductVersion(product.version),
+        type: 'SEMI_PRODUCT',
+        quantity: 0,
+        standard: product.standard,
+        size: product.size,
+        description: product.description || `由产品 [${product.designNumber}] 批量导入自动创建机加工半成品`,
+        folderPath: product.folderPath
+    });
+    await semiProduct.save();
+}
 
 /**
  * 批量导入订单工具
@@ -79,7 +113,7 @@ export async function batchImportOrders(source) {
                     
                     if (!designNumber) continue;
 
-                    // 查找或创建产品
+                    // 保持旧版导入行为：批量导入订单仍按产品图号查找已有产品，不要求 Excel 提供版本号。
                     let item = await Item.findOne({ designNumber });
                     if (!item) {
                         const folderPath = ensureItemFolder(designNumber);
@@ -87,6 +121,7 @@ export async function batchImportOrders(source) {
                             _id: uuidv4(),
                             name: itemName || '未命名产品',
                             designNumber: designNumber,
+                            version: 'V1',
                             type: row['产品类型'] === '产品' ? 'PRODUCT' : 'OTHER',
                             quantity: 0,
                             standard: String(row['材质'] || '').trim(),
@@ -95,15 +130,20 @@ export async function batchImportOrders(source) {
                             folderPath: folderPath
                         });
                         await item.save();
+                        await createMachiningSemiProductIfNeeded(item, row);
                         results.itemsCreated++;
                         console.log(`创建新产品: ${itemName} (${designNumber})`);
+                    } else if (item.type === 'PRODUCT') {
+                        await createMachiningSemiProductIfNeeded(item, row);
                     }
+                    const version = normalizeProductVersion(item.version);
 
                     // 添加到订单项列表
                     orderItems.push({
                         itemId: item._id,
                         itemName: itemName || item.name,
                         designNumber: designNumber,
+                        version,
                         quantity: parseInt(row['数量']) || 1,
                         dispatchedQuantity: 0,
                         price: 0 // Excel中没有单价信息，默认为0
@@ -116,6 +156,7 @@ export async function batchImportOrders(source) {
                     // 解析日期
                     const receivedDate = firstRow['下发日期'] instanceof Date ? firstRow['下发日期'] : new Date();
                     const dueDate = firstRow['交付日期'] instanceof Date ? firstRow['交付日期'] : new Date();
+                    const orderFolder = ensureOrderFolder(orderNumber);
 
                     order = new Order({
                         _id: `ORD-${uuidv4().substring(0, 8)}`,
@@ -128,11 +169,21 @@ export async function batchImportOrders(source) {
                         dueDate: dueDate,
                         shippingAddress: customer.address || '待补全',
                         status: 'PENDING',
-                        paymentStatus: 'PENDING'
+                        paymentStatus: 'PENDING',
+                        orderImage: orderFolder
                     });
                     // 计算总金额 (虽然价格是0)
                     order.totalAmount = order.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
                     await order.save();
+                    await Item.updateMany(
+                        {
+                            $or: [
+                                { _id: { $in: orderItems.map(item => item.itemId) } },
+                                { designNumber: { $in: orderItems.map(item => item.designNumber).filter(Boolean) } }
+                            ]
+                        },
+                        { $set: { folderPath: orderFolder } }
+                    );
                     results.ordersCreated++;
                     console.log(`创建新订单: ${orderNumber}`);
                 } else {
@@ -153,4 +204,3 @@ export async function batchImportOrders(source) {
         throw err;
     }
 }
-

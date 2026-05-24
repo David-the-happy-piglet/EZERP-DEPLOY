@@ -2,17 +2,59 @@ import Item from './model.js';
 import { deleteFile, ensureItemFolder } from '../utils/fileStorage.js';
 import { v4 as uuidv4 } from 'uuid';
 import mongoose from 'mongoose';
+import { normalizeProductVersion, productKey, versionQuery } from '../utils/productVersion.js';
 
 class ItemDAO {
+    shouldCreateMachiningSemiProduct(itemData) {
+        const raw = itemData.createMachiningSemiProduct ?? itemData.hasMachiningSemiProduct;
+        if (raw === undefined || raw === null || raw === '') return true;
+        if (typeof raw === 'boolean') return raw;
+        const normalized = String(raw).trim().toLowerCase();
+        return !['false', '0', 'no', 'n', '否', '无', '没有', '不需要'].includes(normalized);
+    }
+
+    async createMachiningSemiProductIfNeeded(item, itemData) {
+        if (!item || item.type !== 'PRODUCT' || !item.designNumber || !this.shouldCreateMachiningSemiProduct(itemData)) {
+            return null;
+        }
+
+        const version = normalizeProductVersion(item.version || itemData.version);
+        const existing = await Item.findOne({
+            designNumber: item.designNumber,
+            type: 'SEMI_PRODUCT',
+            ...versionQuery(version)
+        });
+        if (existing) return existing;
+
+        const semiProduct = new Item({
+            _id: uuidv4(),
+            name: item.name,
+            designNumber: item.designNumber,
+            version,
+            type: 'SEMI_PRODUCT',
+            quantity: 0,
+            size: item.size,
+            standard: item.standard,
+            description: item.description || `由产品 [${item.designNumber}] 自动创建机加工半成品`,
+            folderPath: item.folderPath
+        });
+
+        return await semiProduct.save();
+    }
+
     async createItem(itemData) {
         try {
             const folderPath = ensureItemFolder(itemData.designNumber);
+            const version = normalizeProductVersion(itemData.version);
             const item = new Item({ 
                 _id: itemData._id || uuidv4(), 
                 ...itemData,
+                version,
                 folderPath: folderPath || itemData.folderPath
             });
-            return await item.save();
+            const savedItem = await item.save();
+            await this.createMachiningSemiProductIfNeeded(savedItem, itemData);
+            return savedItem;
         } catch (error) {
             throw new Error(`Error creating item: ${error.message}`);
         }
@@ -40,15 +82,19 @@ class ItemDAO {
                 return [];
             }
             // Get all unique design numbers from the order items
-            const designNumbers = [...new Set(order.items.map(it => it.designNumber).filter(dn => dn))];
+            const productKeys = [...new Set(order.items.map(it => productKey(it.designNumber, it.version)).filter(Boolean))];
             // Also keep original item IDs for items without design numbers
             const itemIds = order.items.map(it => it.itemId);
-            
+            const pairQueries = productKeys.map(key => {
+                const [designNumber, version] = key.split('::');
+                return { designNumber, ...versionQuery(version) };
+            });
+
             // Return items that match either the specific IDs or the design numbers
             return await Item.find({ 
                 $or: [
                     { _id: { $in: itemIds } },
-                    { designNumber: { $in: designNumbers } }
+                    ...pairQueries
                 ]
             });
         } catch (error) {
@@ -63,6 +109,9 @@ class ItemDAO {
                 if (folderPath) {
                     itemData.folderPath = folderPath;
                 }
+            }
+            if ('version' in itemData) {
+                itemData.version = normalizeProductVersion(itemData.version);
             }
             return await Item.findByIdAndUpdate(id, itemData, { new: true });
         } catch (error) {

@@ -90,6 +90,7 @@ export const orderService = {
             itemId: string;
             itemName: string;
             designNumber: string;
+            version?: string;
             quantity: number;
             price: number;
         }>;
@@ -113,6 +114,7 @@ export const orderService = {
             itemId?: string;
             itemName?: string;
             designNumber?: string;
+            version?: string;
             quantity?: number;
             price?: number;
         }>;
@@ -140,6 +142,7 @@ export const orderService = {
         });
     },
     getImageUrl: (id: string) => api.get(`/orders/image/${id}`),
+    getFiles: (id: string) => api.get<{ name: string; path: string; size: number; mtime: string }[]>(`/orders/${id}/files`),
     batchImport: (file: File) => {
         const formData = new FormData();
         formData.append('file', file);
@@ -249,17 +252,20 @@ export const itemService = {
         type: string;
         quantity: number;
         designNumber?: string;
+        version?: string;
         price?: number;
         size?: string;
         standard?: string;
         description?: string;
         orderNumber?: string;
+        createMachiningSemiProduct?: boolean;
     }) => api.post('/items', itemData),
     update: (id: string, itemData: {
         name?: string;
         type?: string;
         quantity?: number;
         designNumber?: string;
+        version?: string;
         price?: number;
         size?: string;
         standard?: string;
@@ -295,6 +301,7 @@ export const inventoryRecordService = {
         byUser: string;
         description?: string;
         orderId?: string;
+        inventoryDate?: string;
     }) => api.post('/inventory-records', recordData),
     update: (id: string, recordData: {
         items?: Array<{ itemId: string; quantity: number }>;
@@ -303,6 +310,7 @@ export const inventoryRecordService = {
         orderId?: string;
         signed?: boolean;
         signedBy?: string;
+        inventoryDate?: string;
     }) => api.put(`/inventory-records/${id}`, recordData),
     sign: (id: string, signedBy: string) => api.patch(`/inventory-records/${id}/sign`, { signedBy }),
     sizeQCCheck: (id: string, qcData: {
@@ -325,7 +333,18 @@ export const inventoryRecordService = {
             headers: { 'Content-Type': 'multipart/form-data' }
         });
     },
+    getOverviewProduction: () => api.get('/inventory-records/overview/production'),
+    getProductionProgress: (orderNumber: string) => api.get(`/inventory-records/production/${orderNumber}`),
+    batchImport: (file: File, byUser: string) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('byUser', byUser);
+        return api.post('/inventory-records/batch-import', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+    },
+    getBatchImportTemplateUrl: () => `${API_URL}/inventory-records/batch-import/template`,
     delete: (id: string) => api.delete(`/inventory-records/${id}`),
 };
 
-export default api; 
+export default api;

@@ -7,14 +7,21 @@ import type { Order } from '../types';
 
 type SortField = 'orderNumber' | 'dueDate' | 'receivedDate' | 'createdAt' | 'status' | 'shippingProgress';
 type SortDirection = 'asc' | 'desc';
+const PAGE_SIZE = 30;
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 interface OrderTableProps {
     onOrderClick: (orderNumber: string) => void;
+    onEditOrder: (orderNumber: string) => void;
     onCreateOrder: () => void;
     canManageOrders: boolean;
 }
 
-export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrders }: OrderTableProps) {
+export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, canManageOrders }: OrderTableProps) {
     const location = useLocation();
     const [orders, setOrders] = useState<Order[]>([]);
     const [filteredOrders, setFilteredOrders] = useState<Order[]>([]);
@@ -24,11 +31,12 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
     const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [currentPage, setCurrentPage] = useState(1);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [importing, setImporting] = useState(false);
     const [importResult, setImportResult] = useState<any>(null);
     const [showResultModal, setShowResultModal] = useState(false);
-    
+
     // Progress modal states
     const [showProgressModal, setShowProgressModal] = useState(false);
     const [selectedOrderForProgress, setSelectedOrderForProgress] = useState<Order | null>(null);
@@ -107,6 +115,7 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
         });
 
         setFilteredOrders(filtered);
+        setCurrentPage(1);
     }, [searchTerm, statusFilter, sortField, sortDirection, orders]);
 
     const fetchOrders = async () => {
@@ -188,7 +197,7 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
     const calculateShippingProgress = (order: Order) => {
         const totalQuantity = order.items.reduce((sum, item) => sum + item.quantity, 0);
         const dispatchedQuantity = order.items.reduce((sum, item) => sum + (item.dispatchedQuantity || 0), 0);
-        
+
         if (totalQuantity === 0) return 0;
         return Math.round((dispatchedQuantity / totalQuantity) * 100);
     };
@@ -197,6 +206,9 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
         setSelectedOrderForProgress(order);
         setShowProgressModal(true);
     };
+
+    const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
+    const paginatedOrders = filteredOrders.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     if (loading && orders.length === 0) {
         return <div className="container mt-4">Loading...</div>;
@@ -243,7 +255,7 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                             <p className="text-success">✅ 新建客户: {importResult.customersCreated}</p>
                             <p className="text-success">✅ 新建订单: {importResult.ordersCreated}</p>
                             <p className="text-muted">⏭️ 跳过已存在订单: {importResult.skippedOrders}</p>
-                            
+
                             {importResult.errors && importResult.errors.length > 0 && (
                                 <div className="mt-3">
                                     <h6 className="text-danger">错误详情 ({importResult.errors.length}):</h6>
@@ -282,6 +294,7 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                                 <thead>
                                     <tr>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>产品名称</th>
                                         <th>总订单数</th>
                                         <th>已发货数</th>
@@ -290,24 +303,25 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                                 </thead>
                                 <tbody>
                                     {selectedOrderForProgress.items.map((item, index) => {
-                                        const progress = item.quantity > 0 
-                                            ? Math.round(((item.dispatchedQuantity || 0) / item.quantity) * 100) 
+                                        const progress = item.quantity > 0
+                                            ? Math.round(((item.dispatchedQuantity || 0) / item.quantity) * 100)
                                             : 0;
                                         return (
                                             <tr key={index}>
                                                 <td>{item.designNumber}</td>
+                                                <td>{normalizeVersion(item.version)}</td>
                                                 <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
                                                 <td>{item.quantity}</td>
                                                 <td>{item.dispatchedQuantity || 0}</td>
                                                 <td>
                                                     <div className="d-flex align-items-center">
                                                         <div className="progress flex-grow-1" style={{ height: '10px' }}>
-                                                            <div 
+                                                            <div
                                                                 className={`progress-bar ${progress === 100 ? 'bg-success' : 'bg-primary'}`}
-                                                                role="progressbar" 
-                                                                style={{ width: `${progress}%` }} 
-                                                                aria-valuenow={progress} 
-                                                                aria-valuemin={0} 
+                                                                role="progressbar"
+                                                                style={{ width: `${progress}%` }}
+                                                                aria-valuenow={progress}
+                                                                aria-valuemin={0}
                                                                 aria-valuemax={100}
                                                             ></div>
                                                         </div>
@@ -362,7 +376,7 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
             <Table striped bordered hover responsive>
                 <thead>
                     <tr>
-                        <th 
+                        <th
                             onClick={() => handleSort('orderNumber')}
                             style={{ cursor: 'pointer' }}
                         >
@@ -370,39 +384,40 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                         </th>
                         <th>客户</th>
                         <th>商品</th>
-                        <th 
+                        <th
                             onClick={() => handleSort('status')}
                             style={{ cursor: 'pointer' }}
                         >
                             状态{getSortIcon('status')}
                         </th>
-                        <th 
+                        <th
                             onClick={() => handleSort('shippingProgress')}
                             style={{ cursor: 'pointer' }}
                         >
                             发货进度{getSortIcon('shippingProgress')}
                         </th>
-                        <th 
+                        <th
                             onClick={() => handleSort('receivedDate')}
                             style={{ cursor: 'pointer' }}
                         >
                             下单日期{getSortIcon('receivedDate')}
                         </th>
-                        <th 
+                        <th
                             onClick={() => handleSort('dueDate')}
                             style={{ cursor: 'pointer' }}
                         >
                             交付日期{getSortIcon('dueDate')}
                         </th>
+                        {canManageOrders && <th className="text-center">操作</th>}
                     </tr>
                 </thead>
                 <tbody>
                     {filteredOrders.length === 0 ? (
                         <tr>
-                            <td colSpan={7} className="text-center">没有找到匹配的订单</td>
+                            <td colSpan={canManageOrders ? 8 : 7} className="text-center">没有找到匹配的订单</td>
                         </tr>
                     ) : (
-                        filteredOrders.map((order: Order) => (
+                        paginatedOrders.map((order: Order) => (
                         <tr key={order._id}>
                             <td>
                                 <Button
@@ -419,15 +434,15 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                                     {order.items.map((item: Order['items'][0], index: number) => (
                                         <li key={index}>
                                                 <strong>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</strong>
-                                                <span className="text-muted"> ({item.quantity})</span>
+                                                <span className="text-muted"> {item.designNumber || '-'} {normalizeVersion(item.version)} ({item.quantity})</span>
                                         </li>
                                     ))}
                                 </ul>
                             </td>
                                 <td>
                                     <Badge bg={
-                                        order.status === 'COMPLETED' ? 'success' : 
-                                        order.status === 'CANCELLED' ? 'secondary' : 
+                                        order.status === 'COMPLETED' ? 'success' :
+                                        order.status === 'CANCELLED' ? 'secondary' :
                                         order.status === 'SHIPPED' ? 'info' :
                                         'primary'
                                     }>
@@ -435,8 +450,8 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                                     </Badge>
                                 </td>
                                 <td className="text-center">
-                                    <Button 
-                                        variant="link" 
+                                    <Button
+                                        variant="link"
                                         className="p-0 text-decoration-none fw-bold"
                                         onClick={() => handleShowProgress(order)}
                                     >
@@ -447,11 +462,48 @@ export default function OrderTable({ onOrderClick, onCreateOrder, canManageOrder
                                 <td className={new Date(order.dueDate) < new Date() && order.status !== 'COMPLETED' ? 'text-danger fw-bold' : ''}>
                                     {new Date(order.dueDate).toLocaleDateString()}
                                 </td>
+                                {canManageOrders && (
+                                    <td className="text-center">
+                                        <Button
+                                            variant="outline-primary"
+                                            size="sm"
+                                            onClick={() => onEditOrder(order.orderNumber)}
+                                        >
+                                            修改订单
+                                        </Button>
+                                    </td>
+                                )}
                         </tr>
                         ))
                     )}
                 </tbody>
             </Table>
+
+            {filteredOrders.length > PAGE_SIZE && (
+                <div className="d-flex justify-content-between align-items-center mt-3">
+                    <span className="text-muted small">
+                        第 {currentPage} / {totalPages} 页，共 {filteredOrders.length} 条
+                    </span>
+                    <div className="d-flex gap-2">
+                        <Button
+                            variant="outline-secondary"
+                            size="sm"
+                            disabled={currentPage === 1}
+                            onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                        >
+                            上一页
+                        </Button>
+                        <Button
+                            variant="outline-secondary"
+                            size="sm"
+                            disabled={currentPage === totalPages}
+                            onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                        >
+                            下一页
+                        </Button>
+                    </div>
+                </div>
+            )}
         </div>
     );
-} 
+}

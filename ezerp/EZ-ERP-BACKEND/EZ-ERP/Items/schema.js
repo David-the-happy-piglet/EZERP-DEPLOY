@@ -22,6 +22,11 @@ const itemSchema = new mongoose.Schema({
         type: String,
         required: function() { return this.type !== itemType.MATERIAL; }
     },
+    version: {
+        type: String,
+        default: 'V1',
+        trim: true
+    },
 
     name: {
         type: String,

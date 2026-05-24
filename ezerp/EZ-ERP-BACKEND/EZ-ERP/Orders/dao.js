@@ -1,9 +1,128 @@
 import Order from './model.js';
+import Item from '../Items/model.js';
 import { OrderStatus, PaymentStatus } from './schema.js';
-import { deleteFile } from '../utils/fileStorage.js';
+import { ensureOrderFolder } from '../utils/fileStorage.js';
 import { v4 as uuidv4 } from 'uuid';
+import { normalizeProductVersion, versionQuery } from '../utils/productVersion.js';
 
 class OrderDAO {
+    async syncOrderItemFolders(order) {
+        const folderPath = ensureOrderFolder(order.orderNumber);
+        if (!folderPath || !Array.isArray(order.items)) return folderPath;
+
+        const itemIds = order.items
+            .map(item => item.itemId?.toString?.() || item.itemId)
+            .filter(Boolean);
+        const designNumbers = order.items
+            .map(item => item.designNumber)
+            .filter(Boolean);
+
+        if (itemIds.length > 0 || designNumbers.length > 0) {
+            await Item.updateMany(
+                {
+                    $or: [
+                        ...(itemIds.length > 0 ? [{ _id: { $in: itemIds } }] : []),
+                        ...(designNumbers.length > 0 ? [{ designNumber: { $in: designNumbers } }] : [])
+                    ]
+                },
+                { $set: { folderPath } }
+            );
+        }
+
+        return folderPath;
+    }
+
+    async findItemByDesignVersion(designNumber, version, type = 'PRODUCT') {
+        if (!designNumber) return null;
+        return await Item.findOne({
+            designNumber,
+            type,
+            ...versionQuery(version)
+        });
+    }
+
+    async createSemiProductForVersionIfNeeded(product, orderFolder) {
+        if (!product || product.type !== 'PRODUCT' || !product.designNumber) return null;
+        const version = normalizeProductVersion(product.version);
+        const existing = await this.findItemByDesignVersion(product.designNumber, version, 'SEMI_PRODUCT');
+        if (existing) return existing;
+
+        const semiProduct = new Item({
+            _id: uuidv4(),
+            name: product.name,
+            designNumber: product.designNumber,
+            version,
+            type: 'SEMI_PRODUCT',
+            quantity: 0,
+            size: product.size,
+            standard: product.standard,
+            description: product.description || `由产品 [${product.designNumber}] ${version} 自动创建机加工半成品`,
+            folderPath: orderFolder || product.folderPath
+        });
+        return await semiProduct.save();
+    }
+
+    async resolveOrderItem(item, orderFolder) {
+        const version = normalizeProductVersion(item.version);
+        const baseItem = item.itemId ? await Item.findById(item.itemId) : null;
+        const designNumber = item.designNumber || baseItem?.designNumber;
+        const type = baseItem?.type || item.itemType || 'PRODUCT';
+
+        if (!designNumber) {
+            throw new Error('Each item must have a 图号');
+        }
+
+        let effectiveItem = baseItem;
+        if (type === 'PRODUCT') {
+            effectiveItem = await this.findItemByDesignVersion(designNumber, version, type);
+            if (!effectiveItem && baseItem) {
+                effectiveItem = new Item({
+                    _id: uuidv4(),
+                    name: item.itemName || baseItem.name,
+                    designNumber,
+                    version,
+                    type: baseItem.type,
+                    quantity: 0,
+                    size: baseItem.size,
+                    standard: baseItem.standard,
+                    description: baseItem.description || `由产品 [${designNumber}] ${version} 自动创建`,
+                    folderPath: orderFolder || baseItem.folderPath
+                });
+                await effectiveItem.save();
+                await this.createSemiProductForVersionIfNeeded(effectiveItem, orderFolder);
+            }
+        }
+
+        if (!effectiveItem && item.itemId) {
+            effectiveItem = await Item.findById(item.itemId);
+        }
+        if (!effectiveItem) {
+            throw new Error(`未找到图号 ${designNumber} ${version} 的产品`);
+        }
+        if (!effectiveItem.version) {
+            effectiveItem.version = version;
+            await effectiveItem.save();
+        }
+
+        return {
+            itemId: effectiveItem._id,
+            itemName: item.itemName || effectiveItem.name,
+            designNumber,
+            version,
+            quantity: item.quantity,
+            dispatchedQuantity: item.dispatchedQuantity || 0,
+            price: item.price
+        };
+    }
+
+    async resolveOrderItems(items, orderFolder) {
+        const resolved = [];
+        for (const item of items) {
+            resolved.push(await this.resolveOrderItem(item, orderFolder));
+        }
+        return resolved;
+    }
+
     // Create a new order
     async createOrder(orderData) {
         try {
@@ -36,23 +155,21 @@ class OrderDAO {
             }
             // orderImage should already be set to the relative path from the upload route
             // Validate each item
+            const orderFolder = ensureOrderFolder(orderData.orderNumber);
+            const resolvedItems = await this.resolveOrderItems(orderData.items, orderFolder);
             const order = new Order({
                 ...orderData,
-                items: orderData.items.map(item => ({
-                    itemId: item.itemId,
-                    itemName: item.itemName,
-                    designNumber: item.designNumber,
-                    quantity: item.quantity,
-                    dispatchedQuantity: item.dispatchedQuantity || 0,
-                    price: item.price
-                })),
+                items: resolvedItems,
+                orderImage: orderData.orderImage || orderFolder,
                 _id: orderData._id || `ORD-${uuidv4().substring(0, 8)}`,
                 status: orderData.status || OrderStatus.PENDING,
                 paymentStatus: orderData.paymentStatus || PaymentStatus.PENDING,
                 createdAt: new Date(),
                 updatedAt: new Date()
             });
-            return await order.save();
+            const savedOrder = await order.save();
+            await this.syncOrderItemFolders(savedOrder);
+            return savedOrder;
         } catch (error) {
             throw new Error(`Error creating order: ${error.message}`);
         }
@@ -77,14 +194,11 @@ class OrderDAO {
                 throw new Error('Order not found');
             }
 
-            order.items.push({
-                itemId: itemData.itemId, // Ensure itemId is saved
-                itemName: itemData.itemName, // Ensure itemName is saved
-                designNumber: itemData.designNumber,
-                quantity: itemData.quantity,
-                dispatchedQuantity: 0,
-                price: itemData.price
-            });
+            const orderFolder = ensureOrderFolder(order.orderNumber);
+            order.items.push(await this.resolveOrderItem({
+                ...itemData,
+                dispatchedQuantity: 0
+            }, orderFolder));
 
             // Recalculate totalAmount
             order.totalAmount = order.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
@@ -190,30 +304,35 @@ class OrderDAO {
     // Update order
     async updateOrder(id, updateData) {
         try {
+            const orderFolder = updateData.orderNumber ? ensureOrderFolder(updateData.orderNumber) : null;
+            const resolvedUpdateData = { ...updateData };
+            if (Array.isArray(updateData.items)) {
+                resolvedUpdateData.items = await this.resolveOrderItems(updateData.items, orderFolder);
+                resolvedUpdateData.totalAmount = resolvedUpdateData.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
+            }
             const order = await Order.findByIdAndUpdate(
                 id,
                 {
-                    ...updateData,
+                    ...resolvedUpdateData,
+                    ...(orderFolder ? { orderImage: resolvedUpdateData.orderImage || orderFolder } : {}),
                     updatedAt: new Date()
                 },
                 { new: true, runValidators: true }
             );
+            if (order) {
+                await this.syncOrderItemFolders(order);
+            }
             return order;
         } catch (error) {
             throw new Error(`Error updating order: ${error.message}`);
         }
     }
 
-    async updateOrderImage(id, imagePath) {
+    async updateOrderImage(id, folderPath) {
         try {
-            // Get the current order to delete old image
-            const currentOrder = await Order.findById(id);
-            if (currentOrder && currentOrder.orderImage) {
-                deleteFile(currentOrder.orderImage);
-            }
             const order = await Order.findByIdAndUpdate(
                 id,
-                { orderImage: imagePath, updatedAt: new Date() },
+                { orderImage: folderPath, updatedAt: new Date() },
                 { new: true }
             );
             return order;
@@ -243,11 +362,11 @@ class OrderDAO {
         }
     }
 
-    async updateItem(orderId, itemId, price, quantity) {
+    async updateItem(orderId, itemId, price, quantity, version) {
         const order = await Order.findById(orderId);
         if (!order) throw new Error('Order not found');
 
-        const target = order.items.find(it => it.itemId === itemId);
+        const target = order.items.find(it => String(it.itemId) === String(itemId));
         if (!target) throw new Error('Item not found');
 
         if (price != null) {
@@ -257,6 +376,21 @@ class OrderDAO {
         if (quantity != null) {
             if (quantity < 1) throw new Error('Item quantity must be at least 1');
             target.quantity = quantity;
+        }
+        if (version != null) {
+            const resolved = await this.resolveOrderItem({
+                itemId: target.itemId,
+                itemName: target.itemName,
+                designNumber: target.designNumber,
+                version,
+                quantity: target.quantity,
+                dispatchedQuantity: target.dispatchedQuantity || 0,
+                price: target.price
+            }, ensureOrderFolder(order.orderNumber));
+            target.itemId = resolved.itemId;
+            target.itemName = resolved.itemName;
+            target.designNumber = resolved.designNumber;
+            target.version = resolved.version;
         }
 
         order.totalAmount = order.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);

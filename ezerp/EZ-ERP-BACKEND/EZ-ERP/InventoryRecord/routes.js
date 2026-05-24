@@ -2,11 +2,15 @@ import express from 'express';
 import multer from 'multer';
 import inventoryRecordDAO from './dao.js';
 import itemDAO from '../Items/dao.js';
+import Item from '../Items/model.js';
 import orderDAO from '../Orders/dao.js';
 import messageDAO from '../Messages/dao.js';
 import { saveFile } from '../utils/fileStorage.js';
 import { verifyRole } from '../middleware/roleVerify.js';
 import { UserRole } from '../Users/schema.js';
+import { getOverviewProductionAnalytics, getOrderProductionProgress } from '../utils/productionAnalytics.js';
+import { batchImportInventoryRecords, buildInventoryImportTemplateBuffer } from '../utils/inventoryBatchImport.js';
+import { normalizeProductVersion, versionQuery } from '../utils/productVersion.js';
 
 const router = express.Router();
 
@@ -20,7 +24,7 @@ const upload = multer({
 // Create a new inventory record
 router.post('/', async (req, res) => {
     try {
-        const { items, type, byUser, description, orderId } = req.body;
+        const { items, type, byUser, description, orderId, inventoryDate } = req.body;
         
         // Validate required fields
         if (!items || !Array.isArray(items) || items.length === 0 || !type || !byUser) {
@@ -59,7 +63,8 @@ router.post('/', async (req, res) => {
             type,
             byUser,
             description,
-            orderId
+            orderId,
+            inventoryDate
         });
 
         res.status(201).json({
@@ -109,6 +114,80 @@ router.get('/paginated', async (req, res) => {
             success: true,
             data: result.records,
             pagination: result.pagination
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+router.get('/overview/production', async (req, res) => {
+    try {
+        const data = await getOverviewProductionAnalytics({
+            today: req.query.today,
+            previousDay: req.query.previousDay
+        });
+        res.json({
+            success: true,
+            data
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+router.get('/production/:orderNumber', async (req, res) => {
+    try {
+        const data = await getOrderProductionProgress(req.params.orderNumber);
+        if (!data) {
+            return res.status(404).json({
+                success: false,
+                message: 'Order not found'
+            });
+        }
+        res.json({
+            success: true,
+            data
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+router.get('/batch-import/template', (req, res) => {
+    try {
+        const buffer = buildInventoryImportTemplateBuffer();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename="inventory-import-template.xlsx"');
+        res.send(buffer);
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+router.post('/batch-import', upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({
+                success: false,
+                message: 'No file uploaded'
+            });
+        }
+        const results = await batchImportInventoryRecords(req.file.buffer, req.body.byUser);
+        res.status(200).json({
+            success: true,
+            data: results
         });
     } catch (error) {
         res.status(500).json({
@@ -438,7 +517,7 @@ router.patch('/:id/sign', async (req, res) => {
                             'OTHER': '其他'
                         };
                         const typeLabel = typeLabels[itemData.type] || itemData.type;
-                        return `${itemData.name} (图号: ${itemData.designNumber || '-'}) [${typeLabel}] x ${item.quantity}`;
+                        return `${itemData.name} (图号: ${itemData.designNumber || '-'} ${normalizeProductVersion(itemData.version)}) [${typeLabel}] x ${item.quantity}`;
                     } catch (err) {
                         return `物品ID: ${item.itemId} x ${item.quantity}`;
                     }
@@ -495,6 +574,8 @@ router.patch('/:id/qc-check', verifyRole([UserRole.QC, UserRole.ADMIN]), async (
             QCDescription: description 
         });
 
+        await autoStockInRejectedItems(record, rejectedItems, qcUser, '尺寸质检');
+
         // Check if both QCs are complete to send message
         if (record.SizeQChecked && record.AppearanceQChecked) {
             await sendCombinedQCMessage(record, rejectedItems, 'size');
@@ -532,6 +613,8 @@ router.patch('/:id/appearance-qc-check', verifyRole([UserRole.QC, UserRole.ADMIN
             description 
         });
 
+        await autoStockInRejectedItems(record, rejectedItems, qcUser, '外观质检');
+
         // Check if both QCs are complete to send message
         if (record.SizeQChecked && record.AppearanceQChecked) {
             await sendCombinedQCMessage(record, rejectedItems, 'appearance');
@@ -549,6 +632,52 @@ router.patch('/:id/appearance-qc-check', verifyRole([UserRole.QC, UserRole.ADMIN
         });
     }
 });
+
+async function autoStockInRejectedItems(record, rejectedItems, qcUser, qcStep) {
+    const rejected = (rejectedItems || []).filter(item => Number(item.rejectedQuantity) > 0);
+    if (rejected.length === 0) return;
+
+    for (const rejectedItem of rejected) {
+        const sourceItem = await itemDAO.getItemById(rejectedItem.itemId);
+        if (!sourceItem) continue;
+
+        let defectiveItem = await Item.findOne({
+            designNumber: sourceItem.designNumber,
+            type: 'DEFECTIVE_PRODUCT',
+            ...versionQuery(sourceItem.version)
+        });
+
+        if (!defectiveItem) {
+            defectiveItem = await itemDAO.createItem({
+                name: sourceItem.name,
+                designNumber: sourceItem.designNumber,
+                version: normalizeProductVersion(sourceItem.version),
+                type: 'DEFECTIVE_PRODUCT',
+                quantity: 0,
+                size: sourceItem.size,
+                standard: sourceItem.standard,
+                description: `由 ${sourceItem.name} 质检不良自动创建`,
+                folderPath: sourceItem.folderPath
+            });
+        }
+
+        const quantity = Number(rejectedItem.rejectedQuantity) || 0;
+        await inventoryRecordDAO.createInventoryRecord({
+            items: [{ itemId: defectiveItem._id, quantity }],
+            type: 'in',
+            byUser: qcUser,
+            description: `${qcStep}不良品自动入库；来源记录: ${record._id}${rejectedItem.reason ? `；原因: ${rejectedItem.reason}` : ''}`,
+            inventoryDate: record.inventoryDate || new Date(),
+            signed: true,
+            signedBy: qcUser,
+            SizeQChecked: true,
+            SizeQCheckedBy: qcUser,
+            AppearanceQChecked: true,
+            AppearanceQCheckedBy: qcUser
+        });
+        await itemDAO.updateItemQuantity(defectiveItem._id, quantity);
+    }
+}
 
 async function sendCombinedQCMessage(record, currentRejectedItems, currentStep) {
     try {
@@ -594,7 +723,7 @@ async function sendCombinedQCMessage(record, currentRejectedItems, currentStep) 
                     'OTHER': '其他'
                 };
                 const typeLabel = typeLabels[itemData.type] || itemData.type;
-                return `${itemData.name} (图号: ${itemData.designNumber || '-'}) [${typeLabel}]: 最终合格数量 ${item.quantity}`;
+                return `${itemData.name} (图号: ${itemData.designNumber || '-'} ${normalizeProductVersion(itemData.version)}) [${typeLabel}]: 最终合格数量 ${item.quantity}`;
             } catch (err) {
                 return `物品ID: ${item.itemId}: 最终合格数量 ${item.quantity}`;
             }

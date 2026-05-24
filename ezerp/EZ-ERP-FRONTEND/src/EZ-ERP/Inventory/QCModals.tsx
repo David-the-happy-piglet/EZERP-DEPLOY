@@ -34,6 +34,7 @@ export interface InventoryRecord {
     }>;
     orderId?: string;
     filePath?: string;
+    inventoryDate?: string;
     createdAt: string;
 }
 
@@ -43,16 +44,23 @@ export interface Item {
     type: string;
     quantity: number;
     designNumber?: string;
+    version?: string;
 }
 
 interface RejectedItem {
     itemId: string;
     itemName: string;
     designNumber: string;
+    version: string;
     originalQuantity: number;
     rejectedQuantity: number;
     reason: string;
 }
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 // --- Size QC Perform Modal Component ---
 interface SizeQCPerformModalProps {
@@ -81,6 +89,7 @@ export const SizeQCPerformModal: React.FC<SizeQCPerformModalProps> = ({
                     itemId: it.itemId,
                     itemName: itemData?.name || '未知',
                     designNumber: (itemData as any)?.designNumber || '-',
+                    version: normalizeVersion(itemData?.version),
                     originalQuantity: it.quantity,
                     rejectedQuantity: 0,
                     reason: ''
@@ -158,6 +167,7 @@ export const SizeQCPerformModal: React.FC<SizeQCPerformModalProps> = ({
                         <tr>
                             <th>产品名称</th>
                             <th>图号</th>
+                            <th>版本</th>
                             <th>入库总量</th>
                             <th>不合格数</th>
                             <th>不合格原因</th>
@@ -169,6 +179,7 @@ export const SizeQCPerformModal: React.FC<SizeQCPerformModalProps> = ({
                             <tr key={index}>
                                 <td>{item.itemName}</td>
                                 <td>{item.designNumber}</td>
+                                <td>{item.version}</td>
                                 <td>{item.originalQuantity}</td>
                                 <td>
                                     <Form.Control
@@ -252,6 +263,7 @@ export const AppearanceQCPerformModal: React.FC<AppearanceQCPerformModalProps> =
                     itemId: it.itemId,
                     itemName: itemData?.name || '未知',
                     designNumber: (itemData as any)?.designNumber || '-',
+                    version: normalizeVersion(itemData?.version),
                     originalQuantity: it.quantity,
                     rejectedQuantity: 0,
                     reason: ''
@@ -321,6 +333,7 @@ export const AppearanceQCPerformModal: React.FC<AppearanceQCPerformModalProps> =
                         <tr>
                             <th>产品名称</th>
                             <th>图号</th>
+                            <th>版本</th>
                             <th>入库总量</th>
                             <th>不合格数</th>
                             <th>不合格原因</th>
@@ -332,6 +345,7 @@ export const AppearanceQCPerformModal: React.FC<AppearanceQCPerformModalProps> =
                             <tr key={index}>
                                 <td>{item.itemName}</td>
                                 <td>{item.designNumber}</td>
+                                <td>{item.version}</td>
                                 <td>{item.originalQuantity}</td>
                                 <td>
                                     <Form.Control
@@ -415,6 +429,7 @@ export const SizeQCDetailsModal: React.FC<SizeQCDetailsModalProps> = ({ show, on
                             <thead>
                                 <tr>
                                     <th>图号</th>
+                                    <th>版本</th>
                                     <th>产品名称</th>
                                     <th>提交数量</th>
                                     <th>合格数量</th>
@@ -436,6 +451,7 @@ export const SizeQCDetailsModal: React.FC<SizeQCDetailsModalProps> = ({ show, on
                                     return (
                                         <tr key={index}>
                                             <td>{itemData?.designNumber || '-'}</td>
+                                            <td>{normalizeVersion(itemData?.version)}</td>
                                             <td>{itemData?.name || '未知'}</td>
                                             <td>{originalSubmittedQty}</td>
                                             <td className="text-success fw-bold">{passedSizeQC}</td>
@@ -511,6 +527,7 @@ export const AppearanceQCDetailsModal: React.FC<AppearanceQCDetailsModalProps> =
                             <thead>
                                 <tr>
                                     <th>图号</th>
+                                    <th>版本</th>
                                     <th>产品名称</th>
                                     <th>提交数量</th>
                                     <th>合格数量</th>
@@ -531,6 +548,7 @@ export const AppearanceQCDetailsModal: React.FC<AppearanceQCDetailsModalProps> =
                                     return (
                                         <tr key={index}>
                                             <td>{itemData?.designNumber || '-'}</td>
+                                            <td>{normalizeVersion(itemData?.version)}</td>
                                             <td>{itemData?.name || '未知'}</td>
                                             <td>{originalSubmittedQty}</td>
                                             <td className="text-success fw-bold">{item.quantity}</td>

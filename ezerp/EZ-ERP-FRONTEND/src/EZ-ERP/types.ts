@@ -25,9 +25,10 @@ export interface Order {
     description: string;
     customer: Customer;
     items: Array<{
-        itemId: string | { _id: string; name: string };
+        itemId: string | { _id: string; name: string; designNumber?: string; version?: string };
         itemName: string;
         designNumber: string;
+        version?: string;
         quantity: number;
         dispatchedQuantity?: number;
         price: number;
@@ -53,6 +54,7 @@ export interface Item {
     type: 'PRODUCT' | 'MATERIAL' | 'SEMI_PRODUCT' | 'CUTTING_SEMI_PRODUCT' | 'DEFECTIVE_PRODUCT' | 'RESERVED_PRODUCT' | 'OTHER';
     quantity: number;
     designNumber?: string;
+    version?: string;
     size?: string;
     standard?: string;
     description?: string;

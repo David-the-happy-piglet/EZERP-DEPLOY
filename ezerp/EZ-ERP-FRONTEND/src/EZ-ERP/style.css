@@ -282,3 +282,122 @@ body * {
     border-radius: 5px;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
+
+.overview-progress-row {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    background: #fff;
+    color: inherit;
+    text-align: left;
+}
+
+.overview-progress-row:hover {
+    background: #f8f9fa;
+    border-color: #adb5bd;
+}
+
+.overview-progress-track,
+.overview-yesterday-track {
+    width: 100%;
+    height: 14px;
+    background: #e9ecef;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+}
+
+.overview-progress-completed {
+    height: 100%;
+    background: #198754;
+}
+
+.overview-yesterday-track {
+    height: 10px;
+}
+
+.overview-yesterday-semi {
+    height: 100%;
+    background:
+        repeating-linear-gradient(
+            45deg,
+            #0dcaf0 0,
+            #0dcaf0 5px,
+            #e7f8fb 5px,
+            #e7f8fb 10px
+        );
+}
+
+.overview-yesterday-product {
+    height: 100%;
+    background: #0d6efd;
+}
+
+.overview-bar-chart {
+    min-height: 220px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(110px, 1fr));
+    gap: 16px;
+    align-items: end;
+}
+
+.overview-bar-button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    display: grid;
+    grid-template-rows: auto 160px auto;
+    gap: 8px;
+    text-align: center;
+}
+
+.overview-bar-button:hover .overview-bar-frame {
+    border-color: #6c757d;
+}
+
+.overview-bar-frame {
+    height: 160px;
+    border: 1px solid #dee2e6;
+    border-radius: 6px 6px 0 0;
+    background: #f8f9fa;
+    display: flex;
+    align-items: end;
+    overflow: hidden;
+}
+
+.overview-bar-fill {
+    width: 100%;
+    min-height: 8px;
+}
+
+.overview-bar-cutting_semi_product {
+    background: #0dcaf0;
+}
+
+.overview-bar-semi_product {
+    background: #ffc107;
+}
+
+.overview-bar-product {
+    background: #198754;
+}
+
+.overview-bar-defective_product {
+    background: #dc3545;
+}
+
+.overview-bar-value {
+    font-weight: 700;
+}
+
+.overview-bar-label {
+    min-height: 40px;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 768px) {
+    .overview-bar-chart {
+        grid-template-columns: repeat(2, minmax(120px, 1fr));
+    }
+}

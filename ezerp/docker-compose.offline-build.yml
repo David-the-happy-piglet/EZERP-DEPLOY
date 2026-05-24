@@ -1,0 +1,14 @@
+services:
+  backend:
+    build:
+      context: ./EZ-ERP-BACKEND
+      dockerfile: Dockerfile.offline
+      args:
+        - BACKEND_BASE_IMAGE=${BACKEND_BASE_IMAGE:-ezerp-backend:latest}
+
+  frontend:
+    build:
+      context: ./EZ-ERP-FRONTEND
+      dockerfile: Dockerfile.offline
+      args:
+        - FRONTEND_BASE_IMAGE=${FRONTEND_BASE_IMAGE:-ezerp-frontend:latest}

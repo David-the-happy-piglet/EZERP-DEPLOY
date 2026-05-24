@@ -1,12 +1,18 @@
-import { useState, useEffect, ChangeEvent } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Form, Modal } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { itemService } from '../services/api';
 import type { Item } from '../types';
 import AddItemStatusModal from './AddItemStatusModal';
 
-type SortField = 'designNumber' | 'name' | 'type' | 'quantity' | 'createdAt';
+type SortField = 'designNumber' | 'version' | 'name' | 'type' | 'quantity' | 'createdAt';
 type SortDirection = 'asc' | 'desc';
+const PAGE_SIZE = 30;
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 export default function ProductManagement() {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -18,6 +24,7 @@ export default function ProductManagement() {
     const [typeFilter, setTypeFilter] = useState('');
     const [sortField, setSortField] = useState<SortField>('createdAt');
     const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+    const [currentPage, setCurrentPage] = useState(1);
 
     // Modal states
     const [showModal, setShowModal] = useState(false);
@@ -30,13 +37,13 @@ export default function ProductManagement() {
         name: '',
         type: 'PRODUCT' as Item['type'],
         designNumber: '',
+        version: 'V1',
         size: '',
         standard: '',
         description: '',
-        quantity: 0 // Default to 0 for new items
+        quantity: 0, // Default to 0 for new items
+        createMachiningSemiProduct: true
     });
-    const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
-    const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [deleteLoading, setDeleteLoading] = useState<string | null>(null); // Item ID being deleted
 
@@ -72,6 +79,7 @@ export default function ProductManagement() {
                 item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 item._id.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.description && item.description.toLowerCase().includes(searchTerm.toLowerCase()))
+                || normalizeVersion(item.version).toLowerCase().includes(searchTerm.toLowerCase())
             );
         }
 
@@ -86,6 +94,10 @@ export default function ProductManagement() {
                 case 'designNumber':
                     aValue = (a.designNumber || '').toLowerCase();
                     bValue = (b.designNumber || '').toLowerCase();
+                    break;
+                case 'version':
+                    aValue = parseInt(normalizeVersion(a.version).replace('V', ''), 10);
+                    bValue = parseInt(normalizeVersion(b.version).replace('V', ''), 10);
                     break;
                 case 'name':
                     aValue = a.name.toLowerCase();
@@ -113,6 +125,7 @@ export default function ProductManagement() {
         });
 
         setFilteredItems(filtered);
+        setCurrentPage(1);
     };
 
     const handleViewFiles = async (item: Item) => {
@@ -150,13 +163,13 @@ export default function ProductManagement() {
             name: '',
             type: 'PRODUCT',
             designNumber: '',
+            version: 'V1',
             size: '',
             standard: '',
             description: '',
-            quantity: 0 // Default to 0 for new items
+            quantity: 0, // Default to 0 for new items
+            createMachiningSemiProduct: true
         });
-        setSelectedImageFile(null);
-        setImagePreview(null);
         setShowModal(true);
     };
 
@@ -166,13 +179,13 @@ export default function ProductManagement() {
             name: item.name,
             type: item.type,
             designNumber: item.designNumber || '',
+            version: normalizeVersion(item.version),
             size: item.size || '',
             standard: item.standard || '',
             description: item.description || '',
-            quantity: item.quantity
+            quantity: item.quantity,
+            createMachiningSemiProduct: true
         });
-        setImagePreview(item.folderPath ? (item.folderPath.startsWith('http') ? item.folderPath : `/files/${item.folderPath}`) : null);
-        setSelectedImageFile(null);
         setShowModal(true);
     };
 
@@ -199,17 +212,13 @@ export default function ProductManagement() {
         }
     };
 
-    const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            setSelectedImageFile(file);
-            setImagePreview(URL.createObjectURL(file));
-        }
-    };
-
     const handleSubmit = async () => {
         if (!formData.name || !formData.type) {
             alert('请填写名称和类型');
+            return;
+        }
+        if (formData.type !== 'MATERIAL' && !formData.designNumber) {
+            alert('非原料物品必须填写图号');
             return;
         }
 
@@ -222,6 +231,7 @@ export default function ProductManagement() {
                     name: formData.name,
                     type: formData.type,
                     designNumber: formData.designNumber,
+                    version: normalizeVersion(formData.version),
                     size: formData.size,
                     standard: formData.standard,
                     description: formData.description
@@ -234,20 +244,14 @@ export default function ProductManagement() {
                     name: formData.name,
                     type: formData.type,
                     designNumber: formData.designNumber,
+                    version: normalizeVersion(formData.version),
                     quantity: 0, // Always 0 for new items
                     size: formData.size,
                     standard: formData.standard,
-                    description: formData.description
+                    description: formData.description,
+                    createMachiningSemiProduct: formData.createMachiningSemiProduct
                 });
                 savedItem = response.data as Item;
-            }
-
-            // Upload image if selected
-            if (selectedImageFile && savedItem._id) {
-                await itemService.uploadImage(savedItem._id, selectedImageFile);
-                // Refresh item to get image path
-                const updatedResponse = await itemService.getById(savedItem._id);
-                savedItem = updatedResponse.data as Item;
             }
 
             // Update list
@@ -296,6 +300,9 @@ export default function ProductManagement() {
             return <Badge bg="success">{quantity}</Badge>;
         }
     };
+
+    const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+    const paginatedItems = filteredItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     return (
         <Container fluid className="mt-4 px-4">
@@ -358,6 +365,9 @@ export default function ProductManagement() {
                                     <th onClick={() => handleSort('designNumber')} style={{ cursor: 'pointer' }}>
                                         图号{getSortIcon('designNumber')}
                                     </th>
+                                    <th onClick={() => handleSort('version')} style={{ cursor: 'pointer' }}>
+                                        版本{getSortIcon('version')}
+                                    </th>
                                     <th onClick={() => handleSort('name')} style={{ cursor: 'pointer' }}>
                                         名称{getSortIcon('name')}
                                     </th>
@@ -374,9 +384,10 @@ export default function ProductManagement() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {filteredItems.map(item => (
+                                {paginatedItems.map(item => (
                                     <tr key={item._id}>
                                         <td>{item.designNumber || '-'}</td>
+                                        <td>{normalizeVersion(item.version)}</td>
                                         <td>
                                             <div><strong>{item.name}</strong></div>
                                         </td>
@@ -427,11 +438,36 @@ export default function ProductManagement() {
                                 ))}
                                 {filteredItems.length === 0 && (
                                     <tr>
-                                        <td colSpan={canManageItems ? 8 : 7} className="text-center">暂无数据</td>
+                                        <td colSpan={canManageItems ? 9 : 8} className="text-center">暂无数据</td>
                                     </tr>
                                 )}
                             </tbody>
                         </Table>
+                    )}
+                    {filteredItems.length > PAGE_SIZE && (
+                        <div className="d-flex justify-content-between align-items-center mt-3">
+                            <span className="text-muted small">
+                                第 {currentPage} / {totalPages} 页，共 {filteredItems.length} 条
+                            </span>
+                            <div className="d-flex gap-2">
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === 1}
+                                    onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                                >
+                                    上一页
+                                </Button>
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === totalPages}
+                                    onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                                >
+                                    下一页
+                                </Button>
+                            </div>
+                        </div>
                     )}
                 </Card.Body>
             </Card>
@@ -453,6 +489,16 @@ export default function ProductManagement() {
                                         onChange={(e) => setFormData({ ...formData, designNumber: e.target.value })}
                                         placeholder="输入图号"
                                         required={formData.type !== 'MATERIAL'}
+                                    />
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>版本</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={normalizeVersion(formData.version)}
+                                        onChange={(e) => setFormData({ ...formData, version: normalizeVersion(e.target.value) })}
                                     />
                                 </Form.Group>
                             </Col>
@@ -517,25 +563,16 @@ export default function ProductManagement() {
                                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                             />
                         </Form.Group>
-                        <Form.Group className="mb-3">
-                            <Form.Label>图片/图纸</Form.Label>
-                            <Form.Control
-                                type="file"
-                                accept="image/*,.pdf"
-                                onChange={handleImageSelect}
-                            />
-                            {imagePreview && (
-                                <div className="mt-2">
-                                    {selectedImageFile?.type === 'application/pdf' || (editingItem?.folderPath?.toLowerCase().endsWith('.pdf')) ? (
-                                        <div className="p-2 border rounded bg-light text-center">
-                                            📄 {selectedImageFile?.name || editingItem?.folderPath?.split('/').pop()}
-                                        </div>
-                                    ) : (
-                                        <img src={imagePreview} alt="Preview" style={{ maxWidth: '150px', maxHeight: '150px', objectFit: 'contain' }} />
-                                    )}
-                                </div>
-                            )}
-                        </Form.Group>
+                        {!editingItem && formData.type === 'PRODUCT' && (
+                            <Form.Group className="mb-3">
+                                <Form.Check
+                                    type="checkbox"
+                                    label="有机加工半成品"
+                                    checked={formData.createMachiningSemiProduct}
+                                    onChange={(e) => setFormData({ ...formData, createMachiningSemiProduct: e.target.checked })}
+                                />
+                            </Form.Group>
+                        )}
                     </Form>
                 </Modal.Body>
                 <Modal.Footer>
@@ -606,4 +643,3 @@ export default function ProductManagement() {
         </Container>
     );
 }
-

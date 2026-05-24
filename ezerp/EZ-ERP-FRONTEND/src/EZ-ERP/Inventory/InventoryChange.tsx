@@ -1,4 +1,4 @@
-import { useState, useEffect, ChangeEvent } from 'react';
+import { useState, useEffect, ChangeEvent, useRef } from 'react';
 import { Card, Button, Form, Alert, Spinner, Table, Container } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { inventoryRecordService, itemService, messageService } from '../services/api';
@@ -20,12 +20,18 @@ interface Item {
     price?: number;
     folderPath?: string;
     designNumber?: string;
+    version?: string;
 }
 
 interface InventoryItem {
     itemId: string;
     quantity: number;
 }
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 export default function InventoryChange({ type, onBack }: InventoryChangeProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -34,9 +40,13 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
     const [itemSearchTerm, setItemSearchTerm] = useState('');
     const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
     const [description, setDescription] = useState('');
+    const [inventoryDate, setInventoryDate] = useState(new Date().toISOString().split('T')[0]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
+    const [importing, setImporting] = useState(false);
+    const [importResult, setImportResult] = useState<any>(null);
+    const importFileInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
         fetchItems();
@@ -50,6 +60,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             const filtered = items.filter((item: Item) => 
                 (item.name || '').toLowerCase().includes(term) ||
                 (item.designNumber || '').toLowerCase().includes(term) ||
+                normalizeVersion(item.version).toLowerCase().includes(term) ||
                 (item.description || '').toLowerCase().includes(term)
             );
             setFilteredAvailableItems(filtered.slice(0, 10)); // Limit to top 10 results for performance/UI
@@ -134,7 +145,8 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                 items: inventoryItems,
                 type: type,
                 byUser: currentUser.username,
-                description: description || undefined
+                description: description || undefined,
+                inventoryDate
             };
 
             await inventoryRecordService.create(recordData);
@@ -142,7 +154,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             // Create message notification
             const itemsWithDetails = inventoryItems.map(invItem => {
                 const itemData = items.find(i => i._id === invItem.itemId);
-                return `${itemData?.name || '未知'} (图号: ${itemData?.designNumber || '-'}) [${getItemTypeDisplay(itemData?.type || '')}] x ${invItem.quantity}`;
+                return `${itemData?.name || '未知'} (图号: ${itemData?.designNumber || '-'} ${normalizeVersion(itemData?.version)}) [${getItemTypeDisplay(itemData?.type || '')}] x ${invItem.quantity}`;
             });
 
             const messageData = {
@@ -170,6 +182,25 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             setError('创建记录失败，请重试');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleBatchImportFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file || !currentUser?.username) return;
+
+        try {
+            setImporting(true);
+            setError(null);
+            const response = await inventoryRecordService.batchImport(file, currentUser.username);
+            const result = (response.data as any).data || response.data;
+            setImportResult(result);
+            setSuccess(`批量导入完成：创建 ${result.recordsCreated} 条入库记录，共 ${result.totalQuantity} 件`);
+        } catch (err: any) {
+            setError(err.response?.data?.message || '批量导入失败');
+        } finally {
+            setImporting(false);
+            if (importFileInputRef.current) importFileInputRef.current.value = '';
         }
     };
 
@@ -227,13 +258,63 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                     <h3 className="mb-0">
                         {type === 'in' ? '📥 入库操作' : '📤 出库操作'}
                     </h3>
-                    <Button variant="outline-secondary" onClick={onBack}>
-                        返回
-                    </Button>
+                    <div className="d-flex gap-2">
+                        {type === 'in' && (
+                            <>
+                                <Button
+                                    variant="outline-success"
+                                    as="a"
+                                    href={inventoryRecordService.getBatchImportTemplateUrl()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    下载导入模板
+                                </Button>
+                                <Button
+                                    variant="success"
+                                    onClick={() => importFileInputRef.current?.click()}
+                                    disabled={importing}
+                                >
+                                    {importing ? '导入中...' : 'Excel 批量入库'}
+                                </Button>
+                                <input
+                                    ref={importFileInputRef}
+                                    type="file"
+                                    accept=".xlsx,.xls"
+                                    className="d-none"
+                                    onChange={handleBatchImportFileChange}
+                                />
+                            </>
+                        )}
+                        <Button variant="outline-secondary" onClick={onBack}>
+                            返回
+                        </Button>
+                    </div>
                 </Card.Header>
                 <Card.Body>
                     {error && <Alert variant="danger">{error}</Alert>}
                     {success && <Alert variant="success">{success}</Alert>}
+                    {importResult?.errors?.length > 0 && (
+                        <Alert variant="warning">
+                            <div className="fw-bold mb-2">部分行导入失败：</div>
+                            <ul className="mb-0">
+                                {importResult.errors.map((err: any) => (
+                                    <li key={err.row}>第 {err.row} 行：{err.error}</li>
+                                ))}
+                            </ul>
+                        </Alert>
+                    )}
+
+                    {type === 'in' && (
+                        <Form.Group className="mb-4">
+                            <Form.Label>入库日期</Form.Label>
+                            <Form.Control
+                                type="date"
+                                value={inventoryDate}
+                                onChange={(e) => setInventoryDate(e.target.value)}
+                            />
+                        </Form.Group>
+                    )}
 
                     {/* Items Selection */}
                     <div className="mb-4">
@@ -255,6 +336,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                         <thead className="table-light">
                                             <tr>
                                                 <th>图号</th>
+                                                <th>版本</th>
                                                 <th>名称</th>
                                                 <th>类型</th>
                                                 <th>备注</th>
@@ -265,6 +347,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                             {filteredAvailableItems.map((item: Item) => (
                                                 <tr key={item._id}>
                                                     <td>{item.designNumber || '-'}</td>
+                                                    <td>{normalizeVersion(item.version)}</td>
                                                     <td>{item.name}</td>
                                                     <td>{getItemTypeDisplay(item.type)}</td>
                                                     <td className="text-muted small" style={{ maxWidth: '200px' }}>
@@ -300,6 +383,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                 <thead>
                                     <tr>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>名称</th>
                                         <th>当前库存</th>
                                         <th>{type === 'in' ? '入库数量' : '出库数量'}</th>
@@ -312,6 +396,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                         return (
                                         <tr key={index}>
                                                 <td>{itemData?.designNumber || '-'}</td>
+                                                <td>{normalizeVersion(itemData?.version)}</td>
                                                 <td>{itemData?.name || '加载中...'}</td>
                                             <td>
                                                     {invItem.itemId ? getItemCurrentStock(invItem.itemId) : '-'}

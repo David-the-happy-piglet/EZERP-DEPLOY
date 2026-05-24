@@ -58,6 +58,26 @@ export function ensureItemFolder(designNumber) {
     return relativePath;
 }
 
+/**
+ * 确保某个订单的文件夹存在
+ * @param {string} orderNumber
+ * @returns {string} 相对路径 (如 'orders/ORD123')
+ */
+export function ensureOrderFolder(orderNumber) {
+    if (!orderNumber) return null;
+
+    const folderName = String(orderNumber).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const fullPath = path.join(ORDERS_DIR, folderName);
+    const relativePath = path.join('orders', folderName);
+
+    if (!fs.existsSync(fullPath)) {
+        fs.mkdirSync(fullPath, { recursive: true });
+        console.log('Created order folder:', fullPath);
+    }
+
+    return relativePath;
+}
+
 // 初始化目录
 ensureDirectories();
 
@@ -128,10 +148,12 @@ export async function saveFile(file, type = 'item', subDir = null) {
 
     // 相对路径用于存储（相对于 files 目录）
     const relativePath = subDir ? path.join(typeDir, subDir, filename) : path.join(typeDir, filename);
+    const dirRelativePath = subDir ? path.join(typeDir, subDir) : typeDir;
 
     return {
         filename,
         path: relativePath,
+        dirPath: dirRelativePath,
         fullPath: filePath
     };
 }
@@ -170,7 +192,7 @@ export function deleteFile(relativePath) {
         return;
     }
     const fullPath = getFilePath(relativePath);
-    if (fs.existsSync(fullPath)) {
+    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
         fs.unlinkSync(fullPath);
     }
 }
@@ -229,6 +251,7 @@ export default {
     fileExists,
     deleteFile,
     getFileMimeType,
-    listFiles
+    listFiles,
+    ensureItemFolder,
+    ensureOrderFolder
 };
-

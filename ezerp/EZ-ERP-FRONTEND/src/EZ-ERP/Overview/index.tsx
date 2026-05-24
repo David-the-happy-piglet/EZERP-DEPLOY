@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Card, Table, Button, Badge, Spinner, Form, Modal, ListGroup } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { taskService, messageService } from '../services/api';
+import { taskService, messageService, inventoryRecordService } from '../services/api';
 import SummaryBadge from './SummaryBadge';
 
 // Generate a random ID for messages
@@ -40,6 +40,56 @@ interface Message {
 type SortField = 'dueDate' | 'priority' | null;
 type SortDirection = 'asc' | 'desc';
 
+interface InboundRecordDetail {
+    recordId: string;
+    inventoryDate: string;
+    itemName: string;
+    designNumber: string;
+    version?: string;
+    quantity: number;
+    inboundBy?: string;
+    signedBy?: string;
+    sizeQCBy?: string;
+    appearanceQCBy?: string;
+    description?: string;
+}
+
+interface TodayInboundBucket {
+    type: string;
+    label: string;
+    quantity: number;
+    records: InboundRecordDetail[];
+}
+
+interface OverviewOrderProgress {
+    orderId: string;
+    orderNumber: string;
+    targetQuantity: number;
+    completedQuantity: number;
+    completedPercent: number;
+    productStockPercent: number;
+    dueDate?: string;
+    yesterday: {
+        cuttingSemiQuantity: number;
+        machiningSemiQuantity: number;
+        semiQuantity: number;
+        productQuantity: number;
+        defectiveQuantity: number;
+        semiPercent: number;
+        productPercent: number;
+        defectivePercent: number;
+    };
+}
+
+interface ProductionOverview {
+    dates: {
+        today: string;
+        previousDay: string;
+    };
+    orderProgress: OverviewOrderProgress[];
+    todayInbound: TodayInboundBucket[];
+}
+
 export default function Overview() {
     const navigate = useNavigate();
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -64,9 +114,19 @@ export default function Overview() {
     // Add state for completion modal
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [completionMessage, setCompletionMessage] = useState('');
+    const [productionOverview, setProductionOverview] = useState<ProductionOverview | null>(null);
+    const [productionOverviewLoading, setProductionOverviewLoading] = useState(true);
+    const [productionOverviewError, setProductionOverviewError] = useState<string | null>(null);
+    const [selectedInboundBucket, setSelectedInboundBucket] = useState<TodayInboundBucket | null>(null);
+
+    const normalizeVersion = (value?: string) => {
+        const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+        return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+    };
 
     useEffect(() => {
         fetchUserTasks();
+        fetchProductionOverview();
         if (currentUser && currentUser.username) {
             fetchMessages();
         }
@@ -100,6 +160,21 @@ export default function Overview() {
             console.error('Failed to fetch tasks:', err);
             setError('Failed to load your tasks');
             setLoading(false);
+        }
+    };
+
+    const fetchProductionOverview = async () => {
+        try {
+            setProductionOverviewLoading(true);
+            const response = await inventoryRecordService.getOverviewProduction();
+            const responseData = response.data as any;
+            setProductionOverview(responseData.data || responseData);
+            setProductionOverviewError(null);
+        } catch (err: any) {
+            console.error('加载生产总览失败:', err);
+            setProductionOverviewError('加载订单进度和入库图表失败');
+        } finally {
+            setProductionOverviewLoading(false);
         }
     };
 
@@ -512,6 +587,102 @@ export default function Overview() {
         );
     };
 
+    const renderOrderProgress = () => {
+        if (productionOverviewLoading) {
+            return <div className="text-center my-4"><Spinner animation="border" /></div>;
+        }
+        if (productionOverviewError) {
+            return <div className="alert alert-danger">{productionOverviewError}</div>;
+        }
+        const orders = productionOverview?.orderProgress || [];
+        if (orders.length === 0) {
+            return <div className="alert alert-info">前一日暂无入库进度变化的订单。</div>;
+        }
+
+        return (
+            <div className="d-flex flex-column gap-3">
+                {orders.map(order => (
+                    <button
+                        type="button"
+                        key={order.orderId}
+                        className="overview-progress-row"
+                        onClick={() => navigate(`/EZERP/PM/${order.orderNumber}/Production`)}
+                    >
+                        <div className="d-flex justify-content-between align-items-start gap-3 mb-2">
+                            <div className="text-start">
+                                <div className="fw-bold">订单 {order.orderNumber}</div>
+                                <div className="text-muted small">
+                                    应生产 {order.targetQuantity} · 已完成 {order.completedQuantity}
+                                    {order.dueDate ? ` · 交付 ${new Date(order.dueDate).toLocaleDateString()}` : ''}
+                                </div>
+                            </div>
+                            <Badge bg={order.completedPercent >= 100 ? 'success' : 'primary'}>
+                                {order.completedPercent}%
+                            </Badge>
+                        </div>
+                        <div className="overview-progress-track" aria-label={`订单 ${order.orderNumber} 完成进度`}>
+                            <div
+                                className="overview-progress-completed"
+                                style={{ width: `${Math.min(order.completedPercent, 100)}%` }}
+                            />
+                        </div>
+                        <div className="overview-yesterday-track mt-2">
+                            <div
+                                className="overview-yesterday-semi"
+                                style={{ width: `${Math.min(order.yesterday.semiPercent, 100)}%` }}
+                                title={`昨日半成品入库 ${order.yesterday.semiQuantity}`}
+                            />
+                            <div
+                                className="overview-yesterday-product"
+                                style={{ width: `${Math.min(order.yesterday.productPercent, 100)}%` }}
+                                title={`昨日成品入库 ${order.yesterday.productQuantity}`}
+                            />
+                        </div>
+                        <div className="d-flex flex-wrap gap-2 mt-2 small text-muted">
+                            <span>昨日半成品: {order.yesterday.semiQuantity} ({order.yesterday.semiPercent}%)</span>
+                            <span>昨日成品: {order.yesterday.productQuantity} ({order.yesterday.productPercent}%)</span>
+                            {order.yesterday.defectiveQuantity > 0 && (
+                                <span className="text-danger">不良品: {order.yesterday.defectiveQuantity}</span>
+                            )}
+                        </div>
+                    </button>
+                ))}
+            </div>
+        );
+    };
+
+    const renderTodayInboundChart = () => {
+        if (productionOverviewLoading) {
+            return <div className="text-center my-4"><Spinner animation="border" /></div>;
+        }
+        if (productionOverviewError) {
+            return <div className="alert alert-danger">{productionOverviewError}</div>;
+        }
+        const buckets = productionOverview?.todayInbound || [];
+        const maxQuantity = Math.max(1, ...buckets.map(bucket => bucket.quantity));
+        return (
+            <div className="overview-bar-chart">
+                {buckets.map(bucket => (
+                    <button
+                        type="button"
+                        key={bucket.type}
+                        className="overview-bar-button"
+                        onClick={() => setSelectedInboundBucket(bucket)}
+                    >
+                        <div className="overview-bar-value">{bucket.quantity}</div>
+                        <div className="overview-bar-frame">
+                            <div
+                                className={`overview-bar-fill overview-bar-${bucket.type.toLowerCase()}`}
+                                style={{ height: `${Math.max(8, (bucket.quantity / maxQuantity) * 100)}%` }}
+                            />
+                        </div>
+                        <div className="overview-bar-label">{bucket.label}</div>
+                    </button>
+                ))}
+            </div>
+        );
+    };
+
     return (
         <div className="h-100">
             <Card className="h-100">
@@ -522,6 +693,30 @@ export default function Overview() {
                     <div className="container-fluid">
                         {/* Annual Task Summary - Only visible to ADMIN, PMANAGER, and MKT */}
                         <SummaryBadge />
+
+                        <Card className="mt-4">
+                            <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5>订单进度变化</h5>
+                                <Button variant="outline-secondary" size="sm" onClick={fetchProductionOverview}>
+                                    刷新
+                                </Button>
+                            </Card.Header>
+                            <Card.Body>
+                                {renderOrderProgress()}
+                            </Card.Body>
+                        </Card>
+
+                        <Card className="mt-4">
+                            <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5>今日入库示意图</h5>
+                                <small className="text-muted">
+                                    {productionOverview?.dates?.today ? new Date(productionOverview.dates.today).toLocaleDateString() : ''}
+                                </small>
+                            </Card.Header>
+                            <Card.Body>
+                                {renderTodayInboundChart()}
+                            </Card.Body>
+                        </Card>
 
                         <Card className="mt-4">
                             <Card.Header className="d-flex justify-content-between align-items-center">
@@ -640,6 +835,53 @@ export default function Overview() {
                     </Button>
                     <Button variant="success" onClick={handleSubmitCompletion}>
                         标记为完成
+                    </Button>
+                </Modal.Footer>
+            </Modal>
+
+            <Modal show={!!selectedInboundBucket} onHide={() => setSelectedInboundBucket(null)} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>{selectedInboundBucket?.label}入库记录</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {!selectedInboundBucket || selectedInboundBucket.records.length === 0 ? (
+                        <p className="text-muted mb-0">暂无对应入库记录。</p>
+                    ) : (
+                        <Table striped bordered hover responsive size="sm">
+                            <thead>
+                                <tr>
+                                    <th>日期</th>
+                                    <th>图号</th>
+                                    <th>版本</th>
+                                    <th>产品名称</th>
+                                    <th>数量</th>
+                                    <th>入库/操作人</th>
+                                    <th>尺寸质检</th>
+                                    <th>外观质检</th>
+                                    <th>库管确认</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {selectedInboundBucket.records.map(record => (
+                                    <tr key={`${record.recordId}-${record.designNumber}-${record.itemName}`}>
+                                        <td>{new Date(record.inventoryDate).toLocaleDateString()}</td>
+                                        <td>{record.designNumber || '-'}</td>
+                                        <td>{normalizeVersion(record.version)}</td>
+                                        <td>{record.itemName}</td>
+                                        <td>{record.quantity}</td>
+                                        <td>{record.inboundBy || '-'}</td>
+                                        <td>{record.sizeQCBy || '-'}</td>
+                                        <td>{record.appearanceQCBy || '-'}</td>
+                                        <td>{record.signedBy || '-'}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </Table>
+                    )}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="secondary" onClick={() => setSelectedInboundBucket(null)}>
+                        关闭
                     </Button>
                 </Modal.Footer>
             </Modal>

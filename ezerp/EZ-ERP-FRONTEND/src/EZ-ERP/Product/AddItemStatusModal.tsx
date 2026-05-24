@@ -10,6 +10,11 @@ interface AddItemStatusModalProps {
     existingItems: Item[];
 }
 
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
 export default function AddItemStatusModal({ show, onClose, onSuccess, existingItems }: AddItemStatusModalProps) {
     const [searchTerm, setSearchTerm] = useState('');
     const [filteredProducts, setFilteredAvailableProducts] = useState<Item[]>([]);
@@ -29,7 +34,8 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
             const term = searchTerm.toLowerCase();
             const filtered = products.filter(item => 
                 (item.name || '').toLowerCase().includes(term) ||
-                (item.designNumber || '').toLowerCase().includes(term)
+                (item.designNumber || '').toLowerCase().includes(term) ||
+                normalizeVersion(item.version).toLowerCase().includes(term)
             );
             setFilteredAvailableProducts(filtered.slice(0, 5));
         }
@@ -55,6 +61,7 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
             const payload = {
                 name: selectedBaseItem.name,
                 designNumber: selectedBaseItem.designNumber,
+                version: normalizeVersion(selectedBaseItem.version),
                 type: newStatus,
                 size: selectedBaseItem.size,
                 standard: selectedBaseItem.standard,
@@ -107,6 +114,7 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
                                 <thead className="table-light">
                                     <tr>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>名称</th>
                                         <th>操作</th>
                                     </tr>
@@ -115,6 +123,7 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
                                     {filteredProducts.map(item => (
                                         <tr key={item._id}>
                                             <td>{item.designNumber}</td>
+                                            <td>{normalizeVersion(item.version)}</td>
                                             <td>{item.name}</td>
                                             <td>
                                                 <Button size="sm" variant="outline-primary" onClick={() => handleSelectItem(item)}>
@@ -132,7 +141,7 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
                         <div className="d-flex justify-content-between align-items-start">
                             <div>
                                 <h6 className="mb-1 text-primary">已选择产品：</h6>
-                                <p className="mb-0"><strong>[{selectedBaseItem.designNumber}]</strong> {selectedBaseItem.name}</p>
+                                <p className="mb-0"><strong>[{selectedBaseItem.designNumber} {normalizeVersion(selectedBaseItem.version)}]</strong> {selectedBaseItem.name}</p>
                             </div>
                             <Button size="sm" variant="link" onClick={() => setSelectedBaseItem(null)}>
                                 重新选择
@@ -195,4 +204,3 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
         </Modal>
     );
 }
-

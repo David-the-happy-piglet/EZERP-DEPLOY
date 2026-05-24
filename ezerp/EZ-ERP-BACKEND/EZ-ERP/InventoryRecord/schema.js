@@ -99,6 +99,10 @@ const inventoryRecordSchema = new mongoose.Schema({
         type: String,
         required: false
     },
+    inventoryDate: {
+        type: Date,
+        default: Date.now
+    },
     createdAt: {
         type: Date,
         default: Date.now

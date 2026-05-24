@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Table, Button, Alert, Spinner, Badge, Modal } from 'react-bootstrap';
-import { itemService, inventoryRecordService, orderService } from '../services/api';
-import type { Item, Order } from '../types';
+import { itemService, inventoryRecordService } from '../services/api';
+import type { Item } from '../types';
 
 interface ProcessedProgress {
     designNumber: string;
+    version?: string;
     itemName: string;
     targetQuantity: number;
     shippedQuantity: number;
@@ -13,8 +14,15 @@ interface ProcessedProgress {
     machiningSemiQuantity: number;
     productQuantity: number;
     defectiveQuantity: number;
+    completedQuantity: number;
+    completedPercent: number;
     itemIds: string[];
 }
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 export default function ProductionProgress() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
@@ -27,6 +35,7 @@ export default function ProductionProgress() {
     const [showHistoryModal, setShowHistoryModal] = useState(false);
     const [selectedDesignNumber, setSelectedDesignNumber] = useState<string | null>(null);
     const [selectedItemName, setSelectedItemName] = useState<string | null>(null);
+    const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const [itemsMap, setItemsMap] = useState<Record<string, Item>>({});
     const [historyRecords, setHistoryRecords] = useState<any[]>([]);
     const [historyLoading, setHistoryLoading] = useState(false);
@@ -40,14 +49,14 @@ export default function ProductionProgress() {
     const fetchData = async () => {
         try {
             setLoading(true);
-            const [itemsRes, orderRes]: [any, any] = await Promise.all([
+            const [itemsRes, progressRes]: [any, any] = await Promise.all([
                 itemService.getByOrderNumber(orderNumber!),
-                orderService.getByNumber(orderNumber!)
+                inventoryRecordService.getProductionProgress(orderNumber!)
             ]);
 
             // Handle potential variations in response format
             const allItems = (Array.isArray(itemsRes.data) ? itemsRes.data : itemsRes.data?.data || []) as Item[];
-            const order = (orderRes.data?.data || orderRes.data) as Order;
+            const progressData = progressRes.data?.data || progressRes.data;
 
             // Update items map for lookup in modal
             const newItemsMap: Record<string, Item> = {};
@@ -56,76 +65,13 @@ export default function ProductionProgress() {
             });
             setItemsMap(newItemsMap);
 
-            if (!order || !order.items) {
+            if (!progressData || !progressData.items) {
                 setError('订单数据格式错误');
                 setLoading(false);
                 return;
             }
 
-            // Group by designNumber from order items
-            const progressMap = new Map<string, ProcessedProgress>();
-
-            // Initialize from order items (the target production)
-            order.items.forEach(orderItem => {
-                const dn = orderItem.designNumber || 'Unknown';
-                if (!progressMap.has(dn)) {
-                    progressMap.set(dn, {
-                        designNumber: dn,
-                        itemName: orderItem.itemName,
-                        targetQuantity: 0,
-                        shippedQuantity: 0,
-                        cuttingSemiQuantity: 0,
-                        machiningSemiQuantity: 0,
-                        productQuantity: 0,
-                        defectiveQuantity: 0,
-                        itemIds: []
-                    });
-                }
-                const entry = progressMap.get(dn)!;
-                entry.targetQuantity += orderItem.quantity;
-                entry.shippedQuantity += (orderItem.dispatchedQuantity || 0);
-            });
-
-            // Add real-time inventory from allItems
-            allItems.forEach(item => {
-                const dn = item.designNumber || 'Unknown';
-                if (!progressMap.has(dn)) {
-                    // Item exists in stock but not in this order's item list? 
-                    // Should probably still show it if it's related to the order
-                    progressMap.set(dn, {
-                        designNumber: dn,
-                        itemName: item.name,
-                        targetQuantity: 0,
-                        shippedQuantity: 0,
-                        cuttingSemiQuantity: 0,
-                        machiningSemiQuantity: 0,
-                        productQuantity: 0,
-                        defectiveQuantity: 0,
-                        itemIds: []
-                    });
-                }
-                const entry = progressMap.get(dn)!;
-                if (!entry.itemIds.includes(item._id)) {
-                    entry.itemIds.push(item._id);
-                }
-
-                switch (item.type) {
-                    case 'CUTTING_SEMI_PRODUCT':
-                        entry.cuttingSemiQuantity += item.quantity;
-                        break;
-                    case 'SEMI_PRODUCT':
-                        entry.machiningSemiQuantity += item.quantity;
-                        break;
-                    case 'PRODUCT':
-                        entry.productQuantity += item.quantity;
-                        break;
-                    case 'DEFECTIVE_PRODUCT':
-                        entry.defectiveQuantity += item.quantity;
-                        break;
-                }
-            });
-
-            setProcessedData(Array.from(progressMap.values()));
+            setProcessedData(progressData.items as ProcessedProgress[]);
             setLoading(false);
         } catch (err: any) {
             setError(err.response?.data?.message || '加载生产进度数据失败');
@@ -133,9 +79,10 @@ export default function ProductionProgress() {
         }
     };
 
-    const handleViewHistory = async (designNumber: string, itemName: string, itemIds: string[]) => {
-        setSelectedDesignNumber(designNumber);
+    const handleViewHistory = async (designNumber: string, version: string | undefined, itemName: string, itemIds: string[]) => {
+        setSelectedDesignNumber(`${designNumber} ${normalizeVersion(version)}`);
         setSelectedItemName(itemName);
+        setSelectedItemIds(itemIds);
         setShowHistoryModal(true);
         setHistoryLoading(true);
         try {
@@ -199,12 +146,14 @@ export default function ProductionProgress() {
                         <thead className="table-light">
                             <tr>
                                 <th>图号</th>
+                                <th>版本</th>
                                 <th>项目名称</th>
                                 <th className="text-center">应生产总数量</th>
                                 <th className="text-center">线切割半成品</th>
                                 <th className="text-center">机加工半成品</th>
-                                <th className="text-center">成品</th>
+                                <th className="text-center">成品库存(分配)</th>
                                 <th className="text-center">已发货数量</th>
+                                <th className="text-center">已完成</th>
                                 <th className="text-center">废品</th>
                                 <th className="text-center">操作</th>
                             </tr>
@@ -212,24 +161,30 @@ export default function ProductionProgress() {
                         <tbody>
                             {processedData.length === 0 ? (
                                 <tr>
-                                    <td colSpan={9} className="text-center py-4 text-muted">暂无生产进度信息</td>
+                                    <td colSpan={11} className="text-center py-4 text-muted">暂无生产进度信息</td>
                                 </tr>
                             ) : (
                                 processedData.map((data: ProcessedProgress, index: number) => (
                                     <tr key={index}>
                                         <td className="fw-bold">{data.designNumber}</td>
+                                        <td>{normalizeVersion(data.version)}</td>
                                         <td>{data.itemName}</td>
                                         <td className="text-center fw-bold">{data.targetQuantity}</td>
                                         <td className="text-center text-primary">{data.cuttingSemiQuantity}</td>
                                         <td className="text-center text-primary">{data.machiningSemiQuantity}</td>
                                         <td className="text-center text-success fw-bold">{data.productQuantity}</td>
                                         <td className="text-center text-info">{data.shippedQuantity}</td>
+                                        <td className="text-center">
+                                            <Badge bg={data.completedPercent >= 100 ? 'success' : 'primary'}>
+                                                {data.completedQuantity} / {data.targetQuantity} ({data.completedPercent}%)
+                                            </Badge>
+                                        </td>
                                         <td className="text-center text-danger">{data.defectiveQuantity}</td>
                                         <td className="text-center">
                                             <Button 
                                                 size="sm" 
                                                 variant="outline-primary"
-                                                onClick={() => handleViewHistory(data.designNumber, data.itemName, data.itemIds)}
+                                                onClick={() => handleViewHistory(data.designNumber, data.version, data.itemName, data.itemIds)}
                                             >
                                                 查看记录
                                             </Button>
@@ -273,9 +228,7 @@ export default function ProductionProgress() {
                                 {historyRecords.map((record: any) => {
                                     // In a single record, there might be multiple items.
                                     // We only care about items that belong to the selected designNumber.
-                                    const designItems = record.items.filter((ri: any) => 
-                                        processedData.find((d: ProcessedProgress) => d.designNumber === selectedDesignNumber)?.itemIds.includes(ri.itemId)
-                                    );
+                                    const designItems = record.items.filter((ri: any) => selectedItemIds.includes(ri.itemId));
 
                                     return designItems.map((ri: any, idx: number) => {
                                         const itemDetail = itemsMap[ri.itemId];
@@ -293,7 +246,7 @@ export default function ProductionProgress() {
                                                 {idx === 0 && (
                                                     <>
                                                         <td rowSpan={designItems.length}>{record.byUser}</td>
-                                                        <td rowSpan={designItems.length}>{new Date(record.createdAt).toLocaleString()}</td>
+                                                        <td rowSpan={designItems.length}>{new Date(record.inventoryDate || record.createdAt).toLocaleDateString()}</td>
                                                         <td rowSpan={designItems.length}>
                                                             <Badge bg={record.type === 'in' ? 'success' : 'warning'}>
                                                                 {record.type === 'in' ? '入库' : '出库'}

@@ -57,6 +57,11 @@ const orderSchema = new mongoose.Schema({
             type: String,
             required: true
         },
+        version: {
+            type: String,
+            default: 'V1',
+            trim: true
+        },
         price: {      
         //unit price
             type: Number,

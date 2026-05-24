@@ -16,11 +16,19 @@ interface Item {
     size?: string;
     standard?: string;
     description?: string;
+    designNumber?: string;
+    version?: string;
     createdAt: string;
 }
 
-type SortField = 'name' | 'type' | 'quantity';
+type SortField = 'name' | 'type' | 'quantity' | 'version';
 type SortDirection = 'asc' | 'desc';
+const PAGE_SIZE = 30;
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
 
 export default function InventoryTable({ onBack }: InventoryTableProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -33,6 +41,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
     const [onlyInStock, setOnlyInStock] = useState(false);
     const [sortField, setSortField] = useState<SortField>('name');
     const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+    const [currentPage, setCurrentPage] = useState(1);
 
     // Check if user has permission to view stock
     const canViewStock = !!currentUser;
@@ -68,6 +77,8 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
             filtered = filtered.filter(item =>
                 item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 item._id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                (item.designNumber || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+                normalizeVersion(item.version).toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.description && item.description.toLowerCase().includes(searchTerm.toLowerCase()))
             );
         }
@@ -99,6 +110,10 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                     aValue = a.quantity;
                     bValue = b.quantity;
                     break;
+                case 'version':
+                    aValue = parseInt(normalizeVersion(a.version).replace('V', ''), 10);
+                    bValue = parseInt(normalizeVersion(b.version).replace('V', ''), 10);
+                    break;
                 default:
                     return 0;
             }
@@ -109,6 +124,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
         });
 
         setFilteredItems(filtered);
+        setCurrentPage(1);
     };
 
     const handleSort = (field: SortField) => {
@@ -190,6 +206,9 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
             </Container>
         );
     }
+
+    const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+    const paginatedItems = filteredItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     return (
         <Container className="mt-4">
@@ -289,6 +308,13 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                     >
                                         物品名称{getSortIcon('name')}
                                     </th>
+                                    <th>图号</th>
+                                    <th
+                                        onClick={() => handleSort('version')}
+                                        style={{ cursor: 'pointer' }}
+                                    >
+                                        版本{getSortIcon('version')}
+                                    </th>
                                     <th 
                                         onClick={() => handleSort('type')}
                                         style={{ cursor: 'pointer' }}
@@ -307,7 +333,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {filteredItems.map((item) => (
+                                {paginatedItems.map((item) => (
                                     <tr key={item._id}>
                                         <td>
                                             <div>
@@ -316,6 +342,8 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                                 <small className="text-muted">{item._id}</small>
                                             </div>
                                         </td>
+                                        <td>{item.designNumber || '-'}</td>
+                                        <td>{normalizeVersion(item.version)}</td>
                                         <td>{getTypeBadge(item.type)}</td>
                                         <td>{getQuantityBadge(item.quantity)}</td>
                                         <td>{item.size || '-'}</td>
@@ -333,6 +361,31 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                                 ))}
                             </tbody>
                         </Table>
+                    )}
+                    {filteredItems.length > PAGE_SIZE && (
+                        <div className="d-flex justify-content-between align-items-center mt-3">
+                            <span className="text-muted small">
+                                第 {currentPage} / {totalPages} 页，共 {filteredItems.length} 条
+                            </span>
+                            <div className="d-flex gap-2">
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === 1}
+                                    onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                                >
+                                    上一页
+                                </Button>
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === totalPages}
+                                    onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                                >
+                                    下一页
+                                </Button>
+                            </div>
+                        </div>
                     )}
                 </Card.Body>
             </Card>

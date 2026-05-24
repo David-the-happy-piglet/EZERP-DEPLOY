@@ -20,6 +20,10 @@ export default function Orders() {
         navigate('/EZERP/Orders/new');
     };
 
+    const handleEditOrder = (orderNumber: string) => {
+        navigate(`/EZERP/Orders/${orderNumber}/edit`);
+    };
+
     if (orderNumber === 'new') {
         return <OrderCreate />;
     }
@@ -37,6 +41,7 @@ export default function Orders() {
                 <Card.Body className="overflow-auto">
                     <OrderTable
                         onOrderClick={handleOrderClick}
+                        onEditOrder={handleEditOrder}
                         onCreateOrder={handleCreateOrder}
                         canManageOrders={canManageOrders}
                     />

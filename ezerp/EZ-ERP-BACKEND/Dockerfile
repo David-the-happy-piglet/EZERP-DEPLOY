@@ -1,4 +1,5 @@
-FROM node:20-alpine
+ARG NODE_IMAGE=node:20-alpine
+FROM ${NODE_IMAGE}
 
 # Set working directory
 WORKDIR /usr/src/app
@@ -22,5 +23,4 @@ ENV NODE_ENV=production \
 
 # Start the server
 CMD ["node", "app.js"]
-
 

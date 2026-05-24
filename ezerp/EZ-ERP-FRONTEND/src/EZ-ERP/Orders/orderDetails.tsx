@@ -7,6 +7,11 @@ import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
 import { getOrderStatusDisplay, getPaymentStatusDisplay } from '../utils/translations';
 
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
 export default function OrderDetails() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
     const navigate = useNavigate();
@@ -14,7 +19,7 @@ export default function OrderDetails() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
-    const [orderDocumentUrl, setOrderDocumentUrl] = useState<string | null>(null);
+    const [orderFiles, setOrderFiles] = useState<{ name: string; path: string }[]>([]);
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const canManageOrders = hasAnyRole(currentUser, Role.ADMIN, Role.MKT);
 
@@ -51,25 +56,18 @@ export default function OrderDetails() {
                 }
             };
             setOrder(transformedOrder as Order);
-            
-            // Fetch order document URL if exists (PDF or image)
+
+            // Fetch order drawing/package files if exists
             if (transformedOrder.orderImage) {
                 try {
-                    const imageResponse = await orderService.getImageUrl(transformedOrder._id);
-                    const url = (imageResponse.data as any).url;
-                    // Ensure it's a full URL
-                    setOrderDocumentUrl(url.startsWith('http') ? url : `${window.location.origin}${url}`);
+                    const filesResponse = await orderService.getFiles(transformedOrder._id);
+                    setOrderFiles(filesResponse.data || []);
                 } catch (imgErr) {
-                    // Document not found is not a critical error
-                    console.error('Failed to fetch order document:', imgErr);
-                    // Still try to create URL from orderImage path if available
-                    if (transformedOrder.orderImage) {
-                        const url = `/files/${transformedOrder.orderImage}`;
-                        setOrderDocumentUrl(`${window.location.origin}${url}`);
-                    }
+                    console.error('Failed to fetch order files:', imgErr);
+                    setOrderFiles([]);
                 }
             }
-            
+
             setLoading(false);
         } catch (err: any) {
             setError(err.response?.data?.message || '获取订单详情失败');
@@ -151,6 +149,7 @@ export default function OrderDetails() {
                                     <tr>
                                         <th>商品</th>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>数量</th>
                                         <th>单价</th>
                                         <th>小计</th>
@@ -161,6 +160,7 @@ export default function OrderDetails() {
                                         <tr key={index}>
                                             <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
                                             <td>{item.designNumber || '-'}</td>
+                                            <td>{normalizeVersion(item.version)}</td>
                                             <td>{item.quantity}</td>
                                             <td>¥{item.price.toFixed(2)}</td>
                                             <td>¥{(item.quantity * item.price).toFixed(2)}</td>
@@ -169,7 +169,7 @@ export default function OrderDetails() {
                                 </tbody>
                                 <tfoot>
                                     <tr>
-                                        <td colSpan={4} className="text-end"><strong>总金额：</strong></td>
+                                        <td colSpan={5} className="text-end"><strong>总金额：</strong></td>
                                         <td><strong>¥{order.totalAmount.toFixed(2)}</strong></td>
                                     </tr>
                                 </tfoot>
@@ -186,19 +186,25 @@ export default function OrderDetails() {
                         </Col>
                     </Row>
 
-                    {orderDocumentUrl && (
+                    {orderFiles.length > 0 && (
                         <Row className="mt-4">
                             <Col>
-                                <h5>报价单</h5>
-                                <Button
-                                    variant="outline-primary"
-                                    as="a"
-                                    href={orderDocumentUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                >
-                                    查看/下载报价单
-                                </Button>
+                                <h5>订单图纸/附件</h5>
+                                <div className="d-flex flex-wrap gap-2">
+                                    {orderFiles.map(file => (
+                                        <Button
+                                            key={file.path}
+                                            variant="outline-primary"
+                                            as="a"
+                                            href={`/files/${file.path}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            size="sm"
+                                        >
+                                            {file.name}
+                                        </Button>
+                                    ))}
+                                </div>
                             </Col>
                         </Row>
                     )}
@@ -232,4 +238,4 @@ export default function OrderDetails() {
             </Modal>
         </div>
     );
-} 
+}

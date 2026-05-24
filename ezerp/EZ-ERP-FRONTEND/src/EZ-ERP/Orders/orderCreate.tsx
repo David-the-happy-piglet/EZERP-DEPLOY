@@ -1,6 +1,6 @@
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Form, Card, Row, Col, Alert, Table, Modal } from 'react-bootstrap';
+import { Button, Form, Card, Row, Col, Alert, Table, Modal, Badge } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { orderService, customerService, itemService, messageService } from '../services/api';
 import type { Order, Customer, Item } from '../types';
@@ -12,6 +12,16 @@ const getItemTypeLabel = (type: string) => {
         'SEMI_PRODUCT': '半成品'
     };
     return typeMap[type] || type;
+};
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
+const shiftVersion = (value: string | undefined, delta: number) => {
+    const current = parseInt(normalizeVersion(value).replace('V', ''), 10) || 1;
+    return `V${Math.max(1, current + delta)}`;
 };
 
 export default function OrderCreate() {
@@ -33,6 +43,7 @@ export default function OrderCreate() {
             itemName?: string;
             itemType?: string;
             designNumber: string;
+            version: string;
             quantity: number;
             price: number;
         }>,
@@ -53,19 +64,18 @@ export default function OrderCreate() {
         itemName: '',
         itemType: 'MATERIAL',
         designNumber: '',
+        version: 'V1',
         quantity: 1,
         price: 0,
         size: '',
         standard: '',
-        description: ''
+        description: '',
+        createMachiningSemiProduct: true
     });
     const [showItemModal, setShowItemModal] = useState(false);
     const [uploadingImage, setUploadingImage] = useState(false);
     const [orderImagePreview, setOrderImagePreview] = useState<string | null>(null);
     const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
-    const [selectedItemImageFile, setSelectedItemImageFile] = useState<File | null>(null);
-    const [uploadingItemImage, setUploadingItemImage] = useState(false);
-    const [itemImagePreview, setItemImagePreview] = useState<string | null>(null);
 
     useEffect(() => {
         fetchCustomers();
@@ -120,14 +130,6 @@ export default function OrderCreate() {
         }
     };
 
-    const handleItemImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            setSelectedItemImageFile(file);
-            setItemImagePreview(URL.createObjectURL(file));
-        }
-    };
-
     const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         if (!formData.orderNumber || !formData.customerId || !formData.items || formData.items.length === 0 || !formData.dueDate || !formData.shippingAddress) {
@@ -155,11 +157,11 @@ export default function OrderCreate() {
                 reworkOrderNumber: formData.reworkOrderNumber,
                 orderImage: formData.orderImage
             };
-            
+
             setUploadingImage(true);
             const createdOrder = await orderService.create(orderData);
             const newOrder = createdOrder.data as any;
-            
+
             // Create message notification
             try {
                 await messageService.create({
@@ -173,7 +175,7 @@ export default function OrderCreate() {
             } catch (msgErr) {
                 console.error('Failed to create message notification:', msgErr);
             }
-            
+
             // Upload image if selected
             if (selectedImageFile) {
                 try {
@@ -187,7 +189,7 @@ export default function OrderCreate() {
                     return;
                 }
             }
-            
+
             setUploadingImage(false);
             navigate('/EZERP/Orders');
         } catch (err: any) {
@@ -232,10 +234,11 @@ export default function OrderCreate() {
                 itemName: product.name,
                 itemType: product.type,
                 designNumber: product.designNumber || '',
+                version: normalizeVersion(product.version),
                 quantity: 1,
                 price: 0 // Default to 0, user edits later
             }];
-            
+
             setFormData(prev => ({
                 ...prev,
                 items: updatedItems
@@ -246,6 +249,10 @@ export default function OrderCreate() {
     const handleCreateItem = async () => {
         if (!newItem.itemName || !newItem.itemType) {
             setError('请填写商品名称和类型');
+            return;
+        }
+        if (newItem.itemType !== 'MATERIAL' && !newItem.designNumber) {
+            setError('非原料商品必须填写图号');
             return;
         }
 
@@ -259,45 +266,29 @@ export default function OrderCreate() {
                 name: newItem.itemName,
                 type: newItem.itemType,
                 designNumber: newItem.designNumber,
+                version: normalizeVersion(newItem.version),
                 quantity: 0, // Default quantity as per schema
                 size: newItem.size,
                 standard: newItem.standard,
-                description: newItem.description
+                description: newItem.description,
+                createMachiningSemiProduct: newItem.createMachiningSemiProduct
             };
 
             let createdItemsList: any[] = [];
-            
+
             if (newItem.itemType === 'PRODUCT') {
                 // Create both PRODUCT and SEMI_PRODUCT items
                 const productItem = await itemService.create({
                     ...itemData,
                     type: 'PRODUCT'
                 });
-                
+
 
 
                 createdItemsList = [productItem.data];
             } else {
                 const createdItem = await itemService.create(itemData);
                 createdItemsList = [createdItem.data];
-            }
-
-            // Upload item image if selected
-            if (selectedItemImageFile && createdItemsList.length > 0) {
-                setUploadingItemImage(true);
-                try {
-                    // Upload to the first created item (or both if PRODUCT type)
-                    for (const item of createdItemsList) {
-                        await itemService.uploadImage(item._id, selectedItemImageFile);
-                    }
-                    setSelectedItemImageFile(null);
-                    setItemImagePreview(null);
-                } catch (uploadErr: any) {
-                    console.error('Failed to upload item image:', uploadErr);
-                    setError('商品创建成功，但上传加工图纸失败: ' + (uploadErr.response?.data?.message || uploadErr.message));
-                } finally {
-                    setUploadingItemImage(false);
-                }
             }
 
             // Add created items to order items
@@ -309,12 +300,13 @@ export default function OrderCreate() {
                 itemName: createdItem.name,
                 itemType: createdItem.type,
                 designNumber: createdItem.designNumber || '',
+                version: normalizeVersion(createdItem.version),
                 quantity: 1, // Default quantity for order item
                 price: 0 // Default price for order item
             }));
             const updatedItems = [...formData.items, ...newOrderItems];
             const totalAmount = updatedItems.reduce((sum, item) => sum + (item.quantity * item.price), 0);
-            
+
             setFormData(prev => ({
                 ...prev,
                 items: updatedItems,
@@ -330,14 +322,14 @@ export default function OrderCreate() {
                 itemName: '',
                 itemType: 'MATERIAL',
                 designNumber: '',
+                version: 'V1',
                 quantity: 1,
                 price: 0,
                 size: '',
                 standard: '',
-                description: ''
+                description: '',
+                createMachiningSemiProduct: true
             });
-            setSelectedItemImageFile(null);
-            setItemImagePreview(null);
         } catch (err: any) {
             setError(err.response?.data?.message || '创建商品失败');
         }
@@ -374,6 +366,18 @@ export default function OrderCreate() {
             ...prev,
             items: updatedItems,
             totalAmount
+        }));
+    };
+
+    const handleUpdateItemVersion = (index: number, delta: number) => {
+        const updatedItems = [...formData.items];
+        updatedItems[index] = {
+            ...updatedItems[index],
+            version: shiftVersion(updatedItems[index].version, delta)
+        };
+        setFormData(prev => ({
+            ...prev,
+            items: updatedItems
         }));
     };
 
@@ -561,22 +565,16 @@ export default function OrderCreate() {
                         )}
 
                         <Form.Group className="mb-3">
-                            <Form.Label>报价单</Form.Label>
+                            <Form.Label>订单图纸/附件</Form.Label>
                             <div>
                                 <Form.Control
                                     type="file"
-                                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
                                     onChange={handleImageSelect}
                                     disabled={uploadingImage}
                                 />
                                 {orderImagePreview && (
                                     <div className="mt-2">
                                         <small className="text-muted">已选择文件: {selectedImageFile?.name}</small>
-                                        {orderImagePreview.match(/\.(jpg|jpeg|png)$/i) && (
-                                            <div className="mt-2">
-                                                <img src={orderImagePreview} alt="预览" style={{ maxWidth: '200px', maxHeight: '200px' }} />
-                                            </div>
-                                        )}
                                     </div>
                                 )}
                             </div>
@@ -645,6 +643,8 @@ export default function OrderCreate() {
                                         <thead style={{ position: 'sticky', top: 0, backgroundColor: 'white', zIndex: 1 }}>
                                             <tr>
                                                 <th>名称</th>
+                                                <th>图号</th>
+                                                <th>版本</th>
                                                 <th>规格</th>
                                                 <th>标准</th>
                                                 <th>库存</th>
@@ -652,15 +652,22 @@ export default function OrderCreate() {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).map(product => (
+                                            {products.filter(p => {
+                                                const term = productSearchTerm.toLowerCase();
+                                                return p.name.toLowerCase().includes(term) ||
+                                                    (p.designNumber || '').toLowerCase().includes(term) ||
+                                                    normalizeVersion(p.version).toLowerCase().includes(term);
+                                            }).map(product => (
                                                 <tr key={product._id}>
                                                     <td>{product.name}</td>
+                                                    <td>{product.designNumber || '-'}</td>
+                                                    <td>{normalizeVersion(product.version)}</td>
                                                     <td>{product.size || '-'}</td>
                                                     <td>{product.standard || '-'}</td>
                                                     <td>{product.quantity}</td>
                                                     <td>
-                                                        <Button 
-                                                            variant="outline-success" 
+                                                        <Button
+                                                            variant="outline-success"
                                                             size="sm"
                                                             onClick={() => handleAddProductToOrder(product)}
                                                         >
@@ -669,8 +676,13 @@ export default function OrderCreate() {
                                                     </td>
                                                 </tr>
                                             ))}
-                                            {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).length === 0 && (
-                                                <tr><td colSpan={5} className="text-center">暂无产品数据</td></tr>
+                                            {products.filter(p => {
+                                                const term = productSearchTerm.toLowerCase();
+                                                return p.name.toLowerCase().includes(term) ||
+                                                    (p.designNumber || '').toLowerCase().includes(term) ||
+                                                    normalizeVersion(p.version).toLowerCase().includes(term);
+                                            }).length === 0 && (
+                                                <tr><td colSpan={7} className="text-center">暂无产品数据</td></tr>
                                             )}
                                         </tbody>
                                     </Table>
@@ -679,13 +691,14 @@ export default function OrderCreate() {
                         </Card>
 
                         <h4 className="mt-4">商品明细</h4>
-                        
+
                         {formData.items && formData.items.length > 0 && (
                             <Table striped bordered hover className="mt-3">
                                 <thead>
                                     <tr>
                                         <th>商品名称</th>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>数量</th>
                                         <th>单价</th>
                                         <th>小计</th>
@@ -700,6 +713,25 @@ export default function OrderCreate() {
                                                 {item.itemType && ` (${getItemTypeLabel(item.itemType)})`}
                                             </td>
                                             <td>{item.designNumber || '-'}</td>
+                                            <td>
+                                                <div className="d-flex align-items-center gap-1">
+                                                    <Button
+                                                        variant="outline-secondary"
+                                                        size="sm"
+                                                        onClick={() => handleUpdateItemVersion(index, -1)}
+                                                    >
+                                                        -
+                                                    </Button>
+                                                    <Badge bg="secondary">{normalizeVersion(item.version)}</Badge>
+                                                    <Button
+                                                        variant="outline-secondary"
+                                                        size="sm"
+                                                        onClick={() => handleUpdateItemVersion(index, 1)}
+                                                    >
+                                                        +
+                                                    </Button>
+                                                </div>
+                                            </td>
                                             <td>
                                                 <Form.Control
                                                     type="number"
@@ -742,7 +774,7 @@ export default function OrderCreate() {
                                 </tbody>
                                 <tfoot>
                                     <tr>
-                                        <td colSpan={4} className="text-end"><strong>总金额：</strong></td>
+                                        <td colSpan={5} className="text-end"><strong>总金额：</strong></td>
                                         <td colSpan={2}><strong>¥{formData.totalAmount?.toFixed(2)}</strong></td>
                                     </tr>
                                 </tfoot>
@@ -776,6 +808,32 @@ export default function OrderCreate() {
                                         placeholder="输入图号"
                                         required={newItem.itemType !== 'MATERIAL'}
                                     />
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>版本</Form.Label>
+                                    <div className="d-flex align-items-center gap-2">
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={() => setNewItem({ ...newItem, version: shiftVersion(newItem.version, -1) })}
+                                        >
+                                            -
+                                        </Button>
+                                        <Form.Control
+                                            type="text"
+                                            value={normalizeVersion(newItem.version)}
+                                            onChange={(e) => setNewItem({ ...newItem, version: normalizeVersion(e.target.value) })}
+                                        />
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={() => setNewItem({ ...newItem, version: shiftVersion(newItem.version, 1) })}
+                                        >
+                                            +
+                                        </Button>
+                                    </div>
                                 </Form.Group>
                             </Col>
                             <Col md={6}>
@@ -839,6 +897,17 @@ export default function OrderCreate() {
                                 </Form.Group>
                             </Col>
                         </Row>
+
+                        {newItem.itemType === 'PRODUCT' && (
+                            <Form.Group className="mb-3">
+                                <Form.Check
+                                    type="checkbox"
+                                    label="有机加工半成品"
+                                    checked={newItem.createMachiningSemiProduct}
+                                    onChange={(e) => setNewItem({ ...newItem, createMachiningSemiProduct: e.target.checked })}
+                                />
+                            </Form.Group>
+                        )}
                         <Form.Group className="mb-3">
                             <Form.Label>描述</Form.Label>
                             <Form.Control
@@ -850,36 +919,14 @@ export default function OrderCreate() {
                             />
                         </Form.Group>
 
-                        <Form.Group className="mb-3">
-                            <Form.Label>加工图纸</Form.Label>
-                            <div>
-                                <Form.Control
-                                    type="file"
-                                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                                    onChange={handleItemImageSelect}
-                                    disabled={uploadingItemImage}
-                                />
-                                {itemImagePreview && (
-                                    <div className="mt-2">
-                                        <small className="text-muted">已选择文件: {selectedItemImageFile?.name}</small>
-                                        {itemImagePreview.match(/\.(jpg|jpeg|png)$/i) && (
-                                            <div className="mt-2">
-                                                <img src={itemImagePreview} alt="预览" style={{ maxWidth: '200px', maxHeight: '200px' }} />
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        </Form.Group>
-
                     </Form>
                 </Modal.Body>
                 <Modal.Footer>
                     <Button variant="secondary" onClick={() => setShowItemModal(false)}>
                         取消
                     </Button>
-                    <Button 
-                        variant="primary" 
+                    <Button
+                        variant="primary"
                         onClick={handleCreateItem}
                         disabled={!newItem.itemName || !newItem.itemType}
                     >
@@ -889,4 +936,4 @@ export default function OrderCreate() {
             </Modal>
         </div>
     );
-} 
+}

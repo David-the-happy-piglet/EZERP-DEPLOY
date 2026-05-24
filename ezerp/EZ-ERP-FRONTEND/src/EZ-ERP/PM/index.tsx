@@ -32,6 +32,11 @@ interface User {
 type SortField = 'postDate' | 'dueDate' | null;
 type SortDirection = 'asc' | 'desc';
 
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
 export default function ProjectManagement() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [tasks, setTasks] = useState<Task[]>([]);
@@ -911,6 +916,7 @@ export default function ProjectManagement() {
                                 <thead>
                                     <tr>
                                         <th>图号</th>
+                                        <th>版本</th>
                                         <th>产品名称</th>
                                         <th>总订单数</th>
                                         <th>已发货数</th>
@@ -925,6 +931,7 @@ export default function ProjectManagement() {
                                         return (
                                             <tr key={index}>
                                                 <td>{item.designNumber}</td>
+                                                <td>{normalizeVersion(item.version)}</td>
                                                 <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
                                                 <td>{item.quantity}</td>
                                                 <td>{item.dispatchedQuantity || 0}</td>

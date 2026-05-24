@@ -1,6 +1,6 @@
 services:
   mongo:
-    image: mongo:7
+    image: ${MONGO_IMAGE:-mongo:7}
     container_name: ez-erp-mongo
     restart: unless-stopped
     environment:
@@ -32,6 +32,8 @@ services:
     build:
       context: ./EZ-ERP-BACKEND
       dockerfile: Dockerfile
+      args:
+        - NODE_IMAGE=${NODE_IMAGE:-node:20-alpine}
     image: ezerp-backend:latest
     container_name: ez-erp-backend
     env_file: ./.env
@@ -64,6 +66,8 @@ services:
       dockerfile: Dockerfile
       args:
         - VITE_API_URL=${VITE_API_URL}
+        - NODE_IMAGE=${NODE_IMAGE:-node:20-alpine}
+        - NGINX_IMAGE=${NGINX_IMAGE:-nginx:alpine}
     image: ezerp-frontend:latest
     container_name: ez-erp-frontend
     ports:
@@ -79,5 +83,4 @@ networks:
 volumes:
   mongo_data:
   minio_data:
-
 

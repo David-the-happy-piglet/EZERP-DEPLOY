@@ -10,6 +10,13 @@ interface InventoryRecordProps {
     onBack: () => void;
 }
 
+const PAGE_SIZE = 30;
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
 export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [records, setRecords] = useState<InvRecord[]>([]);
@@ -17,6 +24,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [signingRecord, setSigningRecord] = useState<string | null>(null);
+    const [currentPage, setCurrentPage] = useState(1);
 
     // QC states
     const [showSizeQCModal, setShowSizeQCModal] = useState(false);
@@ -48,12 +56,13 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
             const responseData = response.data as any;
             const allRecords = (responseData.data as InvRecord[]) || [];
 
-            // Sort by creation date (newest first)
+            // Sort by business inventory date (newest first)
             allRecords.sort((a: InvRecord, b: InvRecord) => 
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+                new Date(b.inventoryDate || b.createdAt).getTime() - new Date(a.inventoryDate || a.createdAt).getTime()
             );
 
             setRecords(allRecords);
+            setCurrentPage(1);
         } catch (err: any) {
             console.error('Failed to fetch inventory records:', err);
             setError('加载库存记录失败');
@@ -176,6 +185,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
 
     const canSign = currentUser && [Role.ADMIN, Role.INVENTORY].includes(currentUser.role);
     const isQC = currentUser && currentUser.role === Role.QC;
+    const totalPages = Math.max(1, Math.ceil(records.length / PAGE_SIZE));
+    const paginatedRecords = records.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     if (loading) {
         return (
@@ -218,13 +229,13 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <th>物品详情</th>
                                     <th>质检状态</th>
                                     <th>库管确认</th>
-                                    <th>创建时间</th>
+                                    <th>入库/出库日期</th>
                                     <th>备注</th>
                                     <th>操作</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {records.map((record: InvRecord) => {
+                                {paginatedRecords.map((record: InvRecord) => {
                                     const canEditDelete = !record.SizeQChecked && !record.AppearanceQChecked && !record.signed && currentUser?.username === record.byUser;
                                     return (
                                     <tr key={record._id}>
@@ -236,7 +247,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                     const itemData = items.find((i: Item) => i._id === item.itemId);
                                                     return (
                                                     <div key={index} className="small mb-1">
-                                                            <strong>{itemData?.designNumber ? `[${itemData.designNumber}] ` : ''}{itemData?.name || '未知物品'}</strong>
+                                                            <strong>{itemData?.designNumber ? `[${itemData.designNumber} ${normalizeVersion(itemData.version)}] ` : ''}{itemData?.name || '未知物品'}</strong>
                                                             {itemData && getItemTypeBadge(itemData.type)}
                                                         <span className="text-muted d-block">数量: {item.quantity}</span>
                                                     </div>
@@ -300,7 +311,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                             )}
                                         </td>
                                         <td>
-                                            {new Date(record.createdAt).toLocaleString()}
+                                            {new Date(record.inventoryDate || record.createdAt).toLocaleDateString()}
                                         </td>
                                         <td>
                                             {record.description || '-'}
@@ -376,6 +387,31 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                 })}
                             </tbody>
                         </Table>
+                    )}
+                    {records.length > PAGE_SIZE && (
+                        <div className="d-flex justify-content-between align-items-center mt-3">
+                            <span className="text-muted small">
+                                第 {currentPage} / {totalPages} 页，共 {records.length} 条
+                            </span>
+                            <div className="d-flex gap-2">
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === 1}
+                                    onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                                >
+                                    上一页
+                                </Button>
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    disabled={currentPage === totalPages}
+                                    onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                                >
+                                    下一页
+                                </Button>
+                            </div>
+                        </div>
                     )}
 
                     {/* QC Modals */}
@@ -483,6 +519,7 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
     const [type, setType] = useState<'in' | 'out'>('in');
     const [orderId, setOrderId] = useState('');
     const [description, setDescription] = useState('');
+    const [inventoryDate, setInventoryDate] = useState('');
     const [items, setItems] = useState<{ itemId: string; quantity: number }[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [filteredItems, setFilteredItems] = useState<Item[]>([]);
@@ -494,6 +531,7 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
             setType(record.type);
             setOrderId(record.orderId || '');
             setDescription(record.description || '');
+            setInventoryDate((record.inventoryDate || record.createdAt || new Date().toISOString()).split('T')[0]);
             setItems(record.items.map(it => ({ itemId: it.itemId, quantity: it.quantity })));
             setError(null);
         }
@@ -579,7 +617,8 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                 type,
                 orderId: orderId || undefined,
                 description,
-                items
+                items,
+                inventoryDate
             });
             onSuccess();
         } catch (err: any) {
@@ -619,6 +658,16 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                                     value={orderId} 
                                     onChange={(e: ChangeEvent<HTMLInputElement>) => setOrderId(e.target.value)}
                                     placeholder="请输入订单号"
+                                />
+                            </Form.Group>
+                        </Col>
+                        <Col md={6}>
+                            <Form.Group className="mb-3">
+                                <Form.Label>入库/出库日期</Form.Label>
+                                <Form.Control
+                                    type="date"
+                                    value={inventoryDate}
+                                    onChange={(e: ChangeEvent<HTMLInputElement>) => setInventoryDate(e.target.value)}
                                 />
                             </Form.Group>
                         </Col>

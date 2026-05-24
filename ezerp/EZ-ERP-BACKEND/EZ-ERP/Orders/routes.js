@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import orderDAO from './dao.js';
 import { OrderStatus, PaymentStatus } from './schema.js';
-import { saveFile, getFilePath, fileExists } from '../utils/fileStorage.js';
+import { saveFile, getFilePath, fileExists, listFiles, ensureOrderFolder } from '../utils/fileStorage.js';
 import { batchImportOrders } from '../utils/batchImport.js';
 const router = express.Router();
 
@@ -10,7 +10,7 @@ const router = express.Router();
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: {
-        fileSize: 10 * 1024 * 1024 // 10MB limit
+        fileSize: 200 * 1024 * 1024 // 200MB limit for order drawing packages
     }
 });
 
@@ -156,6 +156,19 @@ router.get('/image/:id', async (req, res) => {
     }
 });
 
+router.get('/:id/files', async (req, res) => {
+    try {
+        const order = await orderDAO.getOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ message: 'Order not found' });
+        }
+        const folderPath = order.orderImage || ensureOrderFolder(order.orderNumber);
+        res.status(200).json(listFiles(folderPath));
+    } catch (error) {
+        res.status(500).json({ message: 'Error listing order files', error: error.message });
+    }
+});
+
 // Update order
 router.put('/:id', validateOrderData, async (req, res) => {
     try {
@@ -206,8 +219,8 @@ router.patch('/:id/payment', async (req, res) => {
 // Add item to an order
 router.post('/:id/items', async (req, res) => {
     try {
-        const { itemId, itemName, itemType,itemSize, itemStandard, quantity = 1, price = 0 } = req.body;
-        const order = await orderDAO.addItemToOrder(req.params.id, { itemId, itemName, itemType,itemSize, itemStandard, quantity, price });
+        const { itemId, itemName, itemType, itemSize, itemStandard, designNumber, version, quantity = 1, price = 0 } = req.body;
+        const order = await orderDAO.addItemToOrder(req.params.id, { itemId, itemName, itemType, itemSize, itemStandard, designNumber, version, quantity, price });
         res.status(200).json(order);
     } catch (error) {
         res.status(400).json({ error: error.message });
@@ -229,13 +242,20 @@ router.post('/:id/upload-image', upload.single('file'), async (req, res) => {
             bufferSize: req.file.buffer?.length
         });
         
-        const savedFile = await saveFile(req.file, 'order');
+        const order = await orderDAO.getOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ message: 'Order not found' });
+        }
+
+        const folderPath = ensureOrderFolder(order.orderNumber);
+        const subDir = folderPath.replace(/^orders[\\/]/, '');
+        const savedFile = await saveFile(req.file, 'order', subDir);
         console.log('File saved:', savedFile);
         
-        const order = await orderDAO.updateOrderImage(req.params.id, savedFile.path);
-        console.log('Order updated with image path:', savedFile.path);
+        const updatedOrder = await orderDAO.updateOrderImage(req.params.id, savedFile.dirPath);
+        console.log('Order updated with drawing folder path:', savedFile.dirPath);
         
-        res.status(200).json(order);
+        res.status(200).json(updatedOrder);
     } catch (error) {
         console.error('Error uploading image:', error);
         res.status(500).json({ message: 'Error uploading image', error: error.message });
@@ -245,8 +265,8 @@ router.post('/:id/upload-image', upload.single('file'), async (req, res) => {
 router.put('/:id/items/:itemId', async (req, res) => {
     try {
         const { id, itemId } = req.params;
-        const { price = 0, quantity = 1 } = req.body;
-        const order = await orderDAO.updateItem(id, itemId, price, quantity);
+        const { price = 0, quantity = 1, version } = req.body;
+        const order = await orderDAO.updateItem(id, itemId, price, quantity, version);
         res.json(order);
     } catch (error) {
         res.status(400).json({ error: error.message });

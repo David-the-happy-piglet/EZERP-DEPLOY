@@ -1,10 +1,20 @@
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button, Card, Form, Row, Col, Alert, Table, Modal } from 'react-bootstrap';
+import { Button, Card, Form, Row, Col, Alert, Table, Modal, Badge } from 'react-bootstrap';
 import { orderService, customerService, itemService, messageService } from '../services/api';
 import type { Order, Customer, Item } from '../types';
 import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
+
+const normalizeVersion = (value?: string) => {
+    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
+    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
+};
+
+const shiftVersion = (value: string | undefined, delta: number) => {
+    const current = parseInt(normalizeVersion(value).replace('V', ''), 10) || 1;
+    return `V${Math.max(1, current + delta)}`;
+};
 
 export default function OrderEdit() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
@@ -19,16 +29,19 @@ export default function OrderEdit() {
         itemId: '',
         itemName: '',
         itemType: 'MATERIAL',
+        designNumber: '',
+        version: 'V1',
         quantity: 1,
         price: 0,
         size: '',
         standard: '',
-        description: ''
+        description: '',
+        createMachiningSemiProduct: true
     });
     const [showItemModal, setShowItemModal] = useState(false);
     const [uploadingImage, setUploadingImage] = useState(false);
     const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
-    const [orderImageUrl, setOrderImageUrl] = useState<string | null>(null);
+    const [orderFiles, setOrderFiles] = useState<{ name: string; path: string }[]>([]);
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const canManageOrders = hasAnyRole(currentUser, Role.ADMIN, Role.MKT);
 
@@ -80,31 +93,23 @@ export default function OrderEdit() {
                     ...item,
                     itemId: typeof item.itemId === 'object' ? item.itemId._id : item.itemId,
                     itemName: item.itemName || (typeof item.itemId === 'object' ? item.itemId.name : 'Unknown Item'),
-                    designNumber: item.designNumber || (typeof item.itemId === 'object' ? item.itemId.designNumber : '')
+                    designNumber: item.designNumber || (typeof item.itemId === 'object' ? item.itemId.designNumber : ''),
+                    version: normalizeVersion(item.version || (typeof item.itemId === 'object' ? item.itemId.version : 'V1'))
                 }))
             };
             setOrder(transformedOrder as Order);
-            
-            // Fetch order image/document URL if exists (don't block on error)
+
+            // Fetch order drawing/package files if exists (don't block on error)
             if (transformedOrder.orderImage) {
                 try {
-                    const imageResponse = await orderService.getImageUrl(transformedOrder._id);
-                    const url = (imageResponse.data as any).url;
-                    // Ensure it's a full URL (relative paths work, but make sure it's accessible)
-                    setOrderImageUrl(url.startsWith('http') ? url : `${window.location.origin}${url}`);
+                    const filesResponse = await orderService.getFiles(transformedOrder._id);
+                    setOrderFiles(filesResponse.data || []);
                 } catch (imgErr) {
-                    // Image/document not found is not a critical error, just log it
-                    console.error('Failed to fetch order document:', imgErr);
-                    // Still try to create URL from orderImage path if available
-                    if (transformedOrder.orderImage) {
-                        const url = `/files/${transformedOrder.orderImage}`;
-                        setOrderImageUrl(`${window.location.origin}${url}`);
-                    } else {
-                        setOrderImageUrl(null);
-                    }
+                    console.error('Failed to fetch order files:', imgErr);
+                    setOrderFiles([]);
                 }
             }
-            
+
             setLoading(false);
         } catch (err: any) {
             setError(err.response?.data?.message || '获取订单详情失败');
@@ -141,7 +146,8 @@ export default function OrderEdit() {
                     ...item,
                     itemId: typeof item.itemId === 'object' ? (item.itemId as any)._id : item.itemId,
                     itemName: item.itemName, // Ensure itemName is sent
-                    designNumber: item.designNumber
+                    designNumber: item.designNumber,
+                    version: normalizeVersion(item.version)
                 })),
                 totalAmount: order.items.reduce((sum, item) => sum + (item.quantity * item.price), 0),
                 status: order.status,
@@ -191,6 +197,11 @@ export default function OrderEdit() {
         });
     };
 
+    const handleItemVersionShift = (index: number, delta: number) => {
+        if (!order) return;
+        handleItemChange(index, 'version', shiftVersion(order.items[index].version, delta));
+    };
+
     const handleAddProductToOrder = (product: Item) => {
         if (!order) return;
 
@@ -212,6 +223,7 @@ export default function OrderEdit() {
                 itemId: product._id,
                 itemName: product.name,
                 designNumber: product.designNumber || '',
+                version: normalizeVersion(product.version),
                 quantity: 1,
                 price: 0 // Default to 0, user edits later
             });
@@ -231,6 +243,10 @@ export default function OrderEdit() {
             setError('请填写商品名称和类型');
             return;
         }
+        if (newItem.itemType !== 'MATERIAL' && !newItem.designNumber) {
+            setError('非原料商品必须填写图号');
+            return;
+        }
 
         if (newItem.itemType === 'PRODUCT' && !newItem.standard) {
             setError('产品类型必须填写标准');
@@ -243,10 +259,13 @@ export default function OrderEdit() {
             const itemData = {
                 name: newItem.itemName,
                 type: newItem.itemType,
+                designNumber: newItem.designNumber,
+                version: normalizeVersion(newItem.version),
                 quantity: 0, // Default quantity as per schema
                 size: newItem.size,
                 standard: newItem.standard,
-                description: newItem.description
+                description: newItem.description,
+                createMachiningSemiProduct: newItem.createMachiningSemiProduct
             };
 
             let createdItemsList: any[] = [];
@@ -257,7 +276,7 @@ export default function OrderEdit() {
                     ...itemData,
                     type: 'PRODUCT'
                 });
-                
+
                 createdItemsList = [productItem.data];
             } else {
                 const createdItem = await itemService.create(itemData);
@@ -270,6 +289,7 @@ export default function OrderEdit() {
                 itemId: createdItem._id,
                 itemName: createdItem.name,
                 designNumber: createdItem.designNumber || '',
+                version: normalizeVersion(createdItem.version),
                 quantity: 1,
                 price: 0
             }));
@@ -291,11 +311,14 @@ export default function OrderEdit() {
                 itemId: '',
                 itemName: '',
                 itemType: 'MATERIAL',
+                designNumber: '',
+                version: 'V1',
                 quantity: 1,
                 price: 0,
                 size: '',
                 standard: '',
-                description: ''
+                description: '',
+                createMachiningSemiProduct: true
             });
         } catch (err: any) {
             setError(err.response?.data?.message || '创建商品失败');
@@ -339,18 +362,14 @@ export default function OrderEdit() {
             const uploadResponse = await orderService.uploadImage(order._id, selectedImageFile);
             setOrder({ ...order, orderImage: (uploadResponse.data as any).orderImage } as any);
             setSelectedImageFile(null);
-            // Refresh document URL
             try {
-                const imageResponse = await orderService.getImageUrl(order._id);
-                const url = (imageResponse.data as any).url;
-                setOrderImageUrl(url.startsWith('http') ? url : `${window.location.origin}${url}`);
+                const filesResponse = await orderService.getFiles(order._id);
+                setOrderFiles(filesResponse.data || []);
             } catch (imgErr) {
-                // If API call fails, construct URL from orderImage path
-                const url = `/files/${(uploadResponse.data as any).orderImage}`;
-                setOrderImageUrl(`${window.location.origin}${url}`);
+                console.error('Failed to refresh order files:', imgErr);
             }
         } catch (err: any) {
-            setError(err.response?.data?.message || '上传报价单失败');
+            setError(err.response?.data?.message || '上传订单图纸失败');
         } finally {
             setUploadingImage(false);
         }
@@ -486,7 +505,7 @@ export default function OrderEdit() {
                         <Row className="mt-4">
                             <Col>
                                 <h5>商品明细</h5>
-                                
+
                                 {/* Existing Product List (Same as OrderCreate) */}
                                 <Card className="mb-3">
                                     <Card.Header className="d-flex justify-content-between align-items-center">
@@ -511,6 +530,8 @@ export default function OrderEdit() {
                                                 <thead style={{ position: 'sticky', top: 0, backgroundColor: 'white', zIndex: 1 }}>
                                                     <tr>
                                                         <th>名称</th>
+                                                        <th>图号</th>
+                                                        <th>版本</th>
                                                         <th>规格</th>
                                                         <th>标准</th>
                                                         <th>库存</th>
@@ -518,9 +539,16 @@ export default function OrderEdit() {
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).map(product => (
+                                                    {products.filter(p => {
+                                                        const term = productSearchTerm.toLowerCase();
+                                                        return p.name.toLowerCase().includes(term) ||
+                                                            (p.designNumber || '').toLowerCase().includes(term) ||
+                                                            normalizeVersion(p.version).toLowerCase().includes(term);
+                                                    }).map(product => (
                                                         <tr key={product._id}>
                                                             <td>{product.name}</td>
+                                                            <td>{product.designNumber || '-'}</td>
+                                                            <td>{normalizeVersion(product.version)}</td>
                                                             <td>{product.size || '-'}</td>
                                                             <td>{product.standard || '-'}</td>
                                                             <td>{product.quantity}</td>
@@ -535,8 +563,13 @@ export default function OrderEdit() {
                                                             </td>
                                                         </tr>
                                                     ))}
-                                                    {products.filter(p => p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).length === 0 && (
-                                                        <tr><td colSpan={5} className="text-center">暂无产品数据</td></tr>
+                                                    {products.filter(p => {
+                                                        const term = productSearchTerm.toLowerCase();
+                                                        return p.name.toLowerCase().includes(term) ||
+                                                            (p.designNumber || '').toLowerCase().includes(term) ||
+                                                            normalizeVersion(p.version).toLowerCase().includes(term);
+                                                    }).length === 0 && (
+                                                        <tr><td colSpan={7} className="text-center">暂无产品数据</td></tr>
                                                     )}
                                                 </tbody>
                                             </Table>
@@ -550,6 +583,7 @@ export default function OrderEdit() {
                                         <tr>
                                             <th>商品名称</th>
                                             <th>图号</th>
+                                            <th>版本</th>
                                             <th>数量</th>
                                             <th>单价</th>
                                             <th>小计</th>
@@ -572,6 +606,25 @@ export default function OrderEdit() {
                                                         value={item.designNumber}
                                                         readOnly
                                                     />
+                                                </td>
+                                                <td>
+                                                    <div className="d-flex align-items-center gap-1">
+                                                        <Button
+                                                            variant="outline-secondary"
+                                                            size="sm"
+                                                            onClick={() => handleItemVersionShift(index, -1)}
+                                                        >
+                                                            -
+                                                        </Button>
+                                                        <Badge bg="secondary">{normalizeVersion(item.version)}</Badge>
+                                                        <Button
+                                                            variant="outline-secondary"
+                                                            size="sm"
+                                                            onClick={() => handleItemVersionShift(index, 1)}
+                                                        >
+                                                            +
+                                                        </Button>
+                                                    </div>
                                                 </td>
                                                 <td>
                                                     <Form.Control
@@ -609,7 +662,7 @@ export default function OrderEdit() {
                                     </tbody>
                                     <tfoot>
                                         <tr>
-                                            <td colSpan={4} className="text-end"><strong>总金额：</strong></td>
+                                            <td colSpan={5} className="text-end"><strong>总金额：</strong></td>
                                             <td colSpan={2}><strong>¥{order.totalAmount.toFixed(2)}</strong></td>
                                         </tr>
                                     </tfoot>
@@ -634,25 +687,28 @@ export default function OrderEdit() {
                         <Row className="mt-4">
                             <Col>
                                 <Form.Group className="mb-3">
-                                    <Form.Label>报价单</Form.Label>
+                                    <Form.Label>订单图纸/附件</Form.Label>
                                     <div>
-                                        {orderImageUrl && (
-                                            <div className="mb-2">
+                                        {orderFiles.length > 0 && (
+                                            <div className="mb-2 d-flex flex-wrap gap-2">
+                                                {orderFiles.map(file => (
                                                 <Button
+                                                    key={file.path}
                                                     variant="outline-primary"
                                                     as="a"
-                                                    href={orderImageUrl}
+                                                    href={`/files/${file.path}`}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
+                                                    size="sm"
                                                 >
-                                                    查看/下载报价单
+                                                    {file.name}
                                                 </Button>
+                                                ))}
                                             </div>
                                         )}
                                         <div className="d-flex gap-2 align-items-end">
                                             <Form.Control
                                                 type="file"
-                                                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
                                                 onChange={handleImageSelect}
                                                 disabled={uploadingImage}
                                                 style={{ flex: 1 }}
@@ -661,9 +717,9 @@ export default function OrderEdit() {
                                                 <Button
                                                     variant="primary"
                                                     onClick={handleImageUpload}
-                                                    disabled={uploadingImage}
-                                                >
-                                                    {uploadingImage ? '上传中...' : '上传/更改报价单'}
+                                                disabled={uploadingImage}
+                                            >
+                                                    {uploadingImage ? '上传中...' : '上传订单图纸'}
                                                 </Button>
                                             )}
                                         </div>
@@ -698,6 +754,44 @@ export default function OrderEdit() {
                         <Row>
                             <Col md={6}>
                                 <Form.Group className="mb-3">
+                                    <Form.Label>图号 {newItem.itemType !== 'MATERIAL' ? '*' : ''}</Form.Label>
+                                    <Form.Control
+                                        type="text"
+                                        value={newItem.designNumber}
+                                        onChange={(e) => setNewItem({ ...newItem, designNumber: e.target.value })}
+                                        placeholder="输入图号"
+                                        required={newItem.itemType !== 'MATERIAL'}
+                                    />
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
+                                    <Form.Label>版本</Form.Label>
+                                    <div className="d-flex align-items-center gap-2">
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={() => setNewItem({ ...newItem, version: shiftVersion(newItem.version, -1) })}
+                                        >
+                                            -
+                                        </Button>
+                                        <Form.Control
+                                            type="text"
+                                            value={normalizeVersion(newItem.version)}
+                                            onChange={(e) => setNewItem({ ...newItem, version: normalizeVersion(e.target.value) })}
+                                        />
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={() => setNewItem({ ...newItem, version: shiftVersion(newItem.version, 1) })}
+                                        >
+                                            +
+                                        </Button>
+                                    </div>
+                                </Form.Group>
+                            </Col>
+                            <Col md={6}>
+                                <Form.Group className="mb-3">
                                     <Form.Label>商品名称*</Form.Label>
                                     <Form.Control
                                         type="text"
@@ -727,6 +821,17 @@ export default function OrderEdit() {
                                 </Form.Group>
                             </Col>
                         </Row>
+
+                        {newItem.itemType === 'PRODUCT' && (
+                            <Form.Group className="mb-3">
+                                <Form.Check
+                                    type="checkbox"
+                                    label="有机加工半成品"
+                                    checked={newItem.createMachiningSemiProduct}
+                                    onChange={(e) => setNewItem({ ...newItem, createMachiningSemiProduct: e.target.checked })}
+                                />
+                            </Form.Group>
+                        )}
 
                         <Row>
                             <Col md={6}>
@@ -800,8 +905,8 @@ export default function OrderEdit() {
                     <Button variant="secondary" onClick={() => setShowItemModal(false)}>
                         取消
                     </Button>
-                    <Button 
-                        variant="primary" 
+                    <Button
+                        variant="primary"
                         onClick={handleCreateItem}
                         disabled={!newItem.itemName || !newItem.itemType}
                     >
@@ -811,4 +916,4 @@ export default function OrderEdit() {
             </Modal>
         </div>
     );
-} 
+}

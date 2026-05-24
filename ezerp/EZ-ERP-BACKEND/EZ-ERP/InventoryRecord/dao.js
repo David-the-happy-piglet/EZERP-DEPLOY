@@ -8,6 +8,7 @@ class InventoryRecordDAO {
             const record = new InventoryRecord({
                 ...recordData,
                 _id: recordData._id || `INV-${uuidv4().substring(0, 8)}`,
+                inventoryDate: recordData.inventoryDate || recordData.createdAt || new Date(),
                 createdAt: recordData.createdAt || new Date()
             });
             return await record.save();
@@ -19,7 +20,7 @@ class InventoryRecordDAO {
     // Get all inventory records
     async getAllInventoryRecords() {
         try {
-            return await InventoryRecord.find({}).sort({ createdAt: -1 });
+            return await InventoryRecord.find({}).sort({ inventoryDate: -1, createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching inventory records: ${error.message}`);
         }
@@ -77,11 +78,11 @@ class InventoryRecordDAO {
     async getInventoryRecordsByDateRange(startDate, endDate) {
         try {
             return await InventoryRecord.find({
-                createdAt: {
+                inventoryDate: {
                     $gte: new Date(startDate),
                     $lte: new Date(endDate)
                 }
-            }).sort({ createdAt: -1 });
+            }).sort({ inventoryDate: -1, createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching inventory records by date range: ${error.message}`);
         }
@@ -252,6 +253,7 @@ class InventoryRecordDAO {
             const records = recordsData.map(data => ({
                 ...data,
                 _id: data._id || `INV-${uuidv4().substring(0, 8)}`,
+                inventoryDate: data.inventoryDate || data.createdAt || new Date(),
                 createdAt: data.createdAt || new Date()
             }));
             return await InventoryRecord.insertMany(records);
@@ -266,7 +268,7 @@ class InventoryRecordDAO {
         try {
             const skip = (page - 1) * limit;
             const query = InventoryRecord.find(filters)
-                .sort({ createdAt: -1 })
+                .sort({ inventoryDate: -1, createdAt: -1 })
                 .skip(skip)
                 .limit(limit);
 
