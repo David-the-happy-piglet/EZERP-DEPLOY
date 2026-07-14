@@ -14,6 +14,11 @@ RUN npm ci --omit=dev
 # Copy source code
 COPY . .
 
+# fileStorage.js stores uploads under EZ-ERP/files.
+RUN mkdir -p /usr/src/app/EZ-ERP/files/orders \
+    /usr/src/app/EZ-ERP/files/items \
+    /usr/src/app/EZ-ERP/files/inventory_records
+
 # Expose port
 EXPOSE 3000
 
@@ -23,4 +28,3 @@ ENV NODE_ENV=production \
 
 # Start the server
 CMD ["node", "app.js"]
-

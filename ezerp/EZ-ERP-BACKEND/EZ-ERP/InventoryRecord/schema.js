@@ -68,6 +68,27 @@ const inventoryRecordSchema = new mongoose.Schema({
             return this.signed;
         }
     },
+    financeConfirmed: {
+        type: Boolean,
+        required: true,
+        default: false
+    },
+    financeConfirmedBy: {
+        type: String,
+        ref: 'User'
+    },
+    financeConfirmedAt: {
+        type: Date
+    },
+    producer: {
+        type: String,
+        trim: true
+    },
+    producerType: {
+        type: String,
+        enum: ['employee', 'supplier', ''],
+        default: ''
+    },
     description: {
         type: String,
         required: false
@@ -99,14 +120,16 @@ const inventoryRecordSchema = new mongoose.Schema({
         type: String,
         required: false
     },
-    inventoryDate: {
-        type: Date,
-        default: Date.now
-    },
     createdAt: {
         type: Date,
         default: Date.now
     }
 }, { collection: 'inventoryRecords' });
+
+// Index the list sort and the most common filtered list queries.
+inventoryRecordSchema.index({ createdAt: -1 });
+inventoryRecordSchema.index({ 'items.itemId': 1, createdAt: -1 });
+inventoryRecordSchema.index({ type: 1, createdAt: -1 });
+inventoryRecordSchema.index({ byUser: 1, createdAt: -1 });
 
 export default inventoryRecordSchema;

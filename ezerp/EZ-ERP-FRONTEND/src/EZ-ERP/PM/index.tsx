@@ -1,470 +1,243 @@
-import { useState, useEffect } from 'react';
-import { Table, Card, Form, Button, Alert, Badge, Modal, Row, Col } from 'react-bootstrap';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Badge, Button, Card, Col, Form, Modal, Row, Spinner, Table } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
-import { orderService, taskService, authService } from '../services/api';
 import { useSelector } from 'react-redux';
-import { hasAnyRole, Role } from '../utils/roles';
+import { orderService } from '../services/api';
 import { getOrderStatusDisplay } from '../utils/translations';
-import type { Order } from '../types';
-/* import axios from 'axios'; */
+import { hasAnyRole, Role } from '../utils/roles';
+import type { Order, ProductionProcessStep, ProcessStepType } from '../types';
 
-interface Task {
-    _id: string;
-    title: string;
-    description: string;
-    assignedTo: string;
-    assignedBy: string;
-    postDate: string;
-    dueDate: string;
-    status: 'pending' | 'in progress' | 'completed';
-    priority: 'low' | 'medium' | 'high';
-    orderRelated: boolean;
-    orderNumber?: string;
-    updatedAt?: string;
-}
+const PROCESS_LABELS: Record<ProcessStepType, string> = {
+    CUTTING: '线切割',
+    MACHINING: '机加工',
+    SURFACE: '表面处理',
+    SECONDARY_MACHINING: '二次机加工',
+    WIRE_THREAD_INSERT: '钢丝螺套安装'
+};
 
-interface User {
-    _id: string;
-    username: string;
-    role: string;
-}
+const PROCESS_OPTIONS = Object.entries(PROCESS_LABELS) as Array<[ProcessStepType, string]>;
 
-type SortField = 'postDate' | 'dueDate' | null;
-type SortDirection = 'asc' | 'desc';
+const STEP_INFO_FIELDS: Record<ProcessStepType, { field: keyof ProductionProcessStep; label: string; key: string; type?: string; placeholder?: string }[]> = {
+    CUTTING: [
+        { field: 'cuttingInfo', label: '锭子号', key: 'ingotNumber' },
+        { field: 'cuttingInfo', label: '下料数量', key: 'blankQuantity', type: 'number' },
+        { field: 'cuttingInfo', label: '材质', key: 'material' },
+        { field: 'cuttingInfo', label: '补料数量', key: 'supplementQuantity', type: 'number' },
+        { field: 'cuttingInfo', label: '材料密度', key: 'materialDensity', type: 'number' },
+        { field: 'cuttingInfo', label: '材料重量', key: 'materialWeight', type: 'number' },
+        { field: 'cuttingInfo', label: '下料尺寸', key: 'blankSize' },
+        { field: 'cuttingInfo', label: '切割面积', key: 'cuttingArea', type: 'number' },
+        { field: 'cuttingInfo', label: '机加工尺寸', key: 'machiningSize' }
+    ],
+    MACHINING: [
+        { field: 'machiningInfo', label: '机加工时间', key: 'machiningTime', type: 'number' },
+        { field: 'machiningInfo', label: '工装', key: 'tooling' },
+        { field: 'machiningInfo', label: '机床号', key: 'machineNumber' }
+    ],
+    SECONDARY_MACHINING: [
+        { field: 'secondaryMachiningInfo', label: '机加工时间', key: 'machiningTime', type: 'number' },
+        { field: 'secondaryMachiningInfo', label: '工装', key: 'tooling' },
+        { field: 'secondaryMachiningInfo', label: '机床号', key: 'machineNumber' }
+    ],
+    SURFACE: [
+        { field: 'surfaceInfo', label: '表处类型', key: 'surfaceType' },
+        { field: 'surfaceInfo', label: '表处单价', key: 'surfaceUnitPrice', type: 'number' },
+        { field: 'surfaceInfo', label: '表处面积', key: 'surfaceArea', type: 'number' }
+    ],
+    WIRE_THREAD_INSERT: [
+        { field: 'wireThreadInsertInfo', label: '钢丝螺套型号', key: 'insertModel' },
+        { field: 'wireThreadInsertInfo', label: '钢丝螺套数量', key: 'insertQuantity', type: 'number' }
+    ]
+};
 
 const normalizeVersion = (value?: string) => {
     const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
     return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
 };
 
+const orderItemKey = (item: Order['items'][number]) => (item as any)._id || (typeof item.itemId === 'string' ? item.itemId : item.itemId?._id);
+
 export default function ProjectManagement() {
-    const [orders, setOrders] = useState<Order[]>([]);
-    const [tasks, setTasks] = useState<Task[]>([]);
-    const [filteredTasks, setFilteredTasks] = useState<Task[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [taskLoading, setTaskLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [taskError, setTaskError] = useState<string | null>(null);
-    const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
-    const canManage = hasAnyRole(currentUser, Role.ADMIN, Role.PMANAGER);
     const navigate = useNavigate();
-
-    // For task details modal
-    const [showTaskModal, setShowTaskModal] = useState(false);
-    const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-
-    // For create task modal
-    const [showCreateModal, setShowCreateModal] = useState(false);
-    const [formData, setFormData] = useState<Partial<Task>>({
-        title: '',
-        description: '',
-        assignedTo: '',
-        dueDate: new Date().toISOString().split('T')[0],
-        priority: 'medium',
-        status: 'pending',
-        orderRelated: false
-    });
-
-    // For shipping progress modal
-    const [showProgressModal, setShowProgressModal] = useState(false);
-    const [selectedOrderForProgress, setSelectedOrderForProgress] = useState<Order | null>(null);
-
-    // For task filters
-    const [fromFilter, setFromFilter] = useState<string>('');
-    const [toFilter, setToFilter] = useState<string>('');
-    const [priorityFilter, setPriorityFilter] = useState<string>('');
-    const [statusFilter, setStatusFilter] = useState<string>('');
-
-    // For sorting
-    const [sortField, setSortField] = useState<SortField>(null);
-    const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
-
-    // For user data
-    const [users, setUsers] = useState<User[]>([]);
-
-    // Add state for delete confirmation modal
-    const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-    const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
-
-    // Add isEditing state
-    const [isEditing, setIsEditing] = useState(false);
+    const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
+    const [orders, setOrders] = useState<Order[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+    const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+    const [showProcessModal, setShowProcessModal] = useState(false);
+    const [editingProcessItem, setEditingProcessItem] = useState<Order['items'][number] | null>(null);
+    const [editingStep, setEditingStep] = useState<ProductionProcessStep | null>(null);
+    const [newFeedback, setNewFeedback] = useState<Record<string, string>>({});
+    const [processDraft, setProcessDraft] = useState<ProductionProcessStep[]>([]);
+    const [stepDraft, setStepDraft] = useState<any>({});
+    const canSalesEdit = hasAnyRole(currentUser, Role.ADMIN, Role.MKT);
+    const canSetProcess = hasAnyRole(currentUser, Role.ADMIN, Role.PMANAGER);
 
     useEffect(() => {
         fetchOrders();
-        fetchTasks();
-        fetchUsers();
     }, []);
 
-    // Apply filters whenever tasks or filter values change
-    useEffect(() => {
-        applyFilters();
-    }, [tasks, fromFilter, toFilter, priorityFilter, statusFilter, sortField, sortDirection]);
+    const activeOrders = useMemo(() => orders.filter(order => ['PENDING', 'PROCESSING', 'SHIPPED'].includes(order.status)), [orders]);
 
     const fetchOrders = async () => {
         try {
             setLoading(true);
             const response = await orderService.getAll();
-            // Transform backend data to match frontend Order type (same logic as OrderTable)
             const transformedOrders = (response.data as any[]).map((order: any) => {
-                // Handle customer data - check both customer field and customerId (populated)
                 const customer = order.customer || (order.customerId && typeof order.customerId === 'object' ? order.customerId : null);
                 return {
                     ...order,
                     customer: customer ? {
                         _id: customer._id || '',
-                        companyName: customer.companyName || 'Unknown',
+                        companyName: customer.companyName || customer.CompanyNickname || 'Unknown',
+                        CompanyNickname: customer.CompanyNickname || '',
                         name: customer.name || '',
+                        department: customer.department || '',
+                        position: customer.position || '',
                         phone: customer.phone || '',
                         address: customer.address || ''
                     } : {
                         _id: typeof order.customerId === 'string' ? order.customerId : order.customerId?._id || '',
                         companyName: 'Unknown',
+                        CompanyNickname: '',
                         name: '',
+                        department: '',
+                        position: '',
                         phone: '',
                         address: ''
                     }
                 };
             });
-            
-            const allOrders = transformedOrders as Order[];
-            // Filter to only include active orders
-            const activeOrders = allOrders.filter(order =>
-                ['PENDING', 'PROCESSING', 'SHIPPED'].includes(order.status)
-            );
-            setOrders(activeOrders);
-            setLoading(false);
+            setOrders(transformedOrders as Order[]);
+            setError(null);
         } catch (err: any) {
-            setError(err.response?.data?.message || 'Failed to fetch orders');
-            setLoading(false);
-        }
-    };
-
-    const fetchTasks = async () => {
-        try {
-            setTaskLoading(true);
-            const response = await taskService.getAll();
-            const allTasks = response.data as Task[];
-            // Filter to only include active tasks
-            const activeTasks = allTasks.filter(task =>
-                ['pending', 'in progress'].includes(task.status)
-            );
-            setTasks(activeTasks);
-            setFilteredTasks(activeTasks);
-            setTaskLoading(false);
-        } catch (err: any) {
-            setTaskError(err.response?.data?.message || 'Failed to fetch tasks');
-            setTaskLoading(false);
-        }
-    };
-
-    const fetchUsers = async () => {
-        try {
-            setTaskLoading(true);
-            const response = await authService.getAllUsers();
-            if (response && response.data) {
-                setUsers(response.data as User[]);
-            }
-        } catch (err: any) {
-            console.error('Failed to fetch users:', err);
-            // Fallback to empty array instead of showing an error
-            setUsers([]);
+            setError(err.response?.data?.message || '加载订单失败');
         } finally {
-            setTaskLoading(false);
+            setLoading(false);
         }
     };
 
-    const applyFilters = () => {
-        let result = [...tasks];
-
-        if (fromFilter) {
-            result = result.filter(task => task.assignedBy === fromFilter);
-        }
-
-        if (toFilter) {
-            result = result.filter(task => task.assignedTo === toFilter);
-        }
-
-        if (priorityFilter) {
-            result = result.filter(task => task.priority === priorityFilter);
-        }
-
-        if (statusFilter) {
-            result = result.filter(task => task.status === statusFilter);
-        }
-
-        // Apply sorting if a sort field is selected
-        if (sortField) {
-            result = sortTasks(result, sortField, sortDirection);
-        }
-
-        setFilteredTasks(result);
+    const replaceOrder = (updatedOrder: Order) => {
+        setOrders(prev => prev.map(order => order._id === updatedOrder._id ? updatedOrder : order));
+        setSelectedOrder(updatedOrder);
     };
 
-    const handleCreateTask = () => {
-        setFormData({
-            title: '',
-            description: '',
-            assignedTo: '',
-            dueDate: new Date().toISOString().split('T')[0],
-            priority: 'medium',
-            status: 'pending',
-            orderRelated: false
+    const formatDateTime = (value?: string) => {
+        if (!value) return '-';
+        return new Date(value).toLocaleString();
+    };
+
+    const handleToggleAccepted = async (item: Order['items'][number]) => {
+        if (!selectedOrder) return;
+        const response = await orderService.markCustomerAccepted(selectedOrder._id, orderItemKey(item), !item.customerAccepted);
+        replaceOrder(response.data as Order);
+    };
+
+    const handleAddFeedback = async (item: Order['items'][number]) => {
+        if (!selectedOrder) return;
+        const itemKey = orderItemKey(item);
+        const content = (newFeedback[itemKey] || '').trim();
+        if (!content) return;
+        const response = await orderService.addCustomerFeedback(selectedOrder._id, itemKey, {
+            content,
+            createdBy: currentUser?.username || ''
         });
-        setIsEditing(false);
-        setShowCreateModal(true);
+        setNewFeedback(prev => ({ ...prev, [itemKey]: '' }));
+        replaceOrder(response.data as Order);
     };
 
-    const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-        const { name, value } = e.target;
-        setFormData({ ...formData, [name]: value });
+    const handleToggleFeedbackStatus = async (item: Order['items'][number], feedbackId: string, currentStatus: '处理中' | '已处理') => {
+        if (!selectedOrder) return;
+        const status = currentStatus === '已处理' ? '处理中' : '已处理';
+        const response = await orderService.updateCustomerFeedback(selectedOrder._id, orderItemKey(item), feedbackId, { status });
+        replaceOrder(response.data as Order);
     };
 
-    const handleSubmitTask = async () => {
-        try {
-            if (!formData.title || !formData.description || !formData.assignedTo || !formData.dueDate) {
-                setTaskError('Please fill in all required fields');
-                return;
-            }
-
-            // Check that we have current user info
-            if (!currentUser || !currentUser.username) {
-                setTaskError('User information is not available. Please log in again.');
-                return;
-            }
-
-            const payload = {
-                title: formData.title,
-                description: formData.description,
-                assignedTo: formData.assignedTo,
-                assignedBy: currentUser.username,
-                dueDate: formData.dueDate,
-                status: formData.status as 'pending' | 'in progress' | 'completed',
-                priority: formData.priority as 'low' | 'medium' | 'high',
-                orderRelated: formData.orderRelated || false
-            };
-
-            if (isEditing && formData._id) {
-                // Update existing task
-                await taskService.update(formData._id, payload);
-            } else {
-                // Create new task
-                await taskService.create(payload);
-            }
-
-            setShowCreateModal(false);
-            fetchTasks();
-            setTaskError(null);
-        } catch (err: any) {
-            console.error('Task operation error:', err);
-            setTaskError(err.response?.data?.message || 'Failed to save task');
-        }
+    const openProcessEditor = (item: Order['items'][number]) => {
+        setEditingProcessItem(item);
+        setProcessDraft([...(item.productionProcess || [])].sort((a, b) => a.sequence - b.sequence));
+        setEditingStep(null);
+        setShowProcessModal(false);
     };
 
-    const sortTasks = (tasksToSort: Task[], field: SortField, direction: SortDirection) => {
-        return [...tasksToSort].sort((a, b) => {
-            if (!field) return 0;
-
-            const dateA = new Date(a[field]);
-            const dateB = new Date(b[field]);
-
-            if (direction === 'asc') {
-                return dateA.getTime() - dateB.getTime();
-            } else {
-                return dateB.getTime() - dateA.getTime();
-            }
-        });
+    const saveProcessDraft = async () => {
+        if (!selectedOrder || !editingProcessItem) return;
+        const response = await orderService.setProductionProcess(selectedOrder._id, orderItemKey(editingProcessItem), processDraft, currentUser?.username || '');
+        replaceOrder(response.data as Order);
+        setEditingProcessItem(null);
+        setShowProcessModal(true);
     };
 
-    const handleSort = (field: SortField) => {
-        if (sortField === field) {
-            // Toggle direction if clicking the same field
-            setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-        } else {
-            // New field, set to ascending
-            setSortField(field);
-            setSortDirection('asc');
-        }
+    const importTemplate = async (item: Order['items'][number]) => {
+        if (!selectedOrder) return;
+        const response = await orderService.importProductionTemplate(selectedOrder._id, orderItemKey(item), currentUser?.username || '');
+        replaceOrder(response.data as Order);
     };
 
-    const getSortIcon = (field: SortField) => {
-        if (sortField !== field) return null;
-
-        return sortDirection === 'asc'
-            ? ' ↑' // Ascending arrow
-            : ' ↓'; // Descending arrow
+    const addProcessStep = () => {
+        const type = PROCESS_OPTIONS[0][0];
+        setProcessDraft(prev => [...prev, {
+            _id: `local-${Date.now()}`,
+            type,
+            sequence: prev.length + 1
+        } as ProductionProcessStep]);
     };
 
-    const clearFilters = () => {
-        setFromFilter('');
-        setToFilter('');
-        setPriorityFilter('');
-        setStatusFilter('');
-        setSortField(null);
+    const updateProcessStepType = (index: number, type: ProcessStepType) => {
+        setProcessDraft(prev => prev.map((step, idx) => idx === index ? { ...step, type } : step).map((step, idx) => ({ ...step, sequence: idx + 1 })));
     };
 
-    // Extract unique assigners and assignees for filter dropdowns
-    const getUniqueAssigners = () => {
-        return [...new Set(tasks.map(task => task.assignedBy))];
+    const moveProcessStep = (index: number, delta: number) => {
+        const nextIndex = index + delta;
+        if (nextIndex < 0 || nextIndex >= processDraft.length) return;
+        const next = [...processDraft];
+        const [step] = next.splice(index, 1);
+        next.splice(nextIndex, 0, step);
+        setProcessDraft(next.map((row, idx) => ({ ...row, sequence: idx + 1 })));
     };
 
-    const getUniqueAssignees = () => {
-        return [...new Set(tasks.map(task => task.assignedTo))];
+    const removeProcessStep = (index: number) => {
+        setProcessDraft(prev => prev.filter((_, idx) => idx !== index).map((row, idx) => ({ ...row, sequence: idx + 1 })));
     };
 
-    const handleStatusChange = async (orderId: string, newStatus: string, orderNumber: string) => {
-        try {
-            await orderService.updateStatus(orderId, newStatus as Order['status']);
-
-            // Create message notification
-            try {
-                const { messageService } = await import('../services/api');
-                await messageService.create({
-                    messageType: 'order status change',
-                    messageTitle: '订单状态变更通知',
-                    messageContent: `${currentUser?.username || '用户'} 将订单状态更改为: ${getOrderStatusDisplay(newStatus)}`,
-                    postedBy: currentUser?.username || '系统',
-                    orderRelated: true,
-                    orderNumber: orderNumber
-                });
-            } catch (msgErr) {
-                console.error('Failed to create message notification:', msgErr);
-            }
-
-            // Update the local state
-            setOrders(orders.map(order =>
-                order._id === orderId
-                    ? { ...order, status: newStatus as Order['status'] }
-                    : order
-            ));
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Failed to update order status');
-        }
+    const openStepInfo = (item: Order['items'][number], step: ProductionProcessStep) => {
+        setEditingProcessItem(item);
+        setEditingStep(step);
+        setStepDraft(JSON.parse(JSON.stringify(step)));
     };
 
-    const handleOrderClick = (orderNumber: string) => {
-        navigate(`/EZERP/Orders/${orderNumber}`);
+    const canEditStepInfo = (step?: ProductionProcessStep | null) => {
+        if (!step) return false;
+        if (hasAnyRole(currentUser, Role.ADMIN)) return true;
+        if (step.type === 'CUTTING') return hasAnyRole(currentUser, Role.CUTTING);
+        if (step.type === 'MACHINING' || step.type === 'SECONDARY_MACHINING' || step.type === 'WIRE_THREAD_INSERT') return hasAnyRole(currentUser, Role.MACHINING);
+        if (step.type === 'SURFACE') return hasAnyRole(currentUser, Role.MKT, Role.PLATING);
+        return false;
+    };
+
+    const saveStepInfo = async () => {
+        if (!selectedOrder || !editingProcessItem || !editingStep) return;
+        const response = await orderService.updateProductionProcessStep(
+            selectedOrder._id,
+            orderItemKey(editingProcessItem),
+            editingStep._id,
+            { ...stepDraft, updatedBy: currentUser?.username || '' }
+        );
+        replaceOrder(response.data as Order);
+        setEditingProcessItem(null);
+        setEditingStep(null);
     };
 
     const calculateShippingProgress = (order: Order) => {
         const totalQuantity = order.items.reduce((sum, item) => sum + item.quantity, 0);
         const dispatchedQuantity = order.items.reduce((sum, item) => sum + (item.dispatchedQuantity || 0), 0);
-
-        if (totalQuantity === 0) return 0;
-        return Math.round((dispatchedQuantity / totalQuantity) * 100);
+        return totalQuantity === 0 ? 0 : Math.round((dispatchedQuantity / totalQuantity) * 100);
     };
 
-    const handleShowProgress = (order: Order) => {
-        setSelectedOrderForProgress(order);
-        setShowProgressModal(true);
-    };
-
-    const handleTasksClick = (orderNumber: string) => {
-        navigate(`/EZERP/PM/${orderNumber}/Tasks`);
-    };
-
-    const handleProductionClick = (orderNumber: string) => {
-        navigate(`/EZERP/PM/${orderNumber}/Production`);
-    };
-
-    const handleViewTaskDetails = (taskId: string) => {
-        const task = tasks.find(t => t._id === taskId);
-        if (!task) return;
-
-        if (task.orderRelated && task.orderNumber) {
-            // For order-related tasks, navigate to the order tasks page
-            navigate(`/EZERP/PM/${task.orderNumber}/Tasks`);
-        } else {
-            // For non-order related tasks, show task details in a modal
-            setSelectedTask(task);
-            setShowTaskModal(true);
-        }
-    };
-
-    /* const handleMarkTaskComplete = async (taskId: string) => {
-        try {
-            await taskService.markAsCompleted(taskId);
-            // Update local state after successful completion
-            setTasks(tasks.filter(task => task._id !== taskId));
-        } catch (err: any) {
-            setTaskError(err.response?.data?.message || 'Failed to mark task as completed');
-        }
-    };ß
- */
-    const getStatusBadge = (status: string) => {
-        switch (status) {
-            case 'pending':
-                return <Badge bg="warning">待办</Badge>;
-            case 'in progress':
-                return <Badge bg="primary">进行中</Badge>;
-            case 'completed':
-                return <Badge bg="success">已完成</Badge>;
-            default:
-                return <Badge bg="secondary">{status}</Badge>;
-        }
-    };
-
-    const getPriorityBadge = (priority: string) => {
-        switch (priority) {
-            case 'low':
-                return <Badge bg="info">低</Badge>;
-            case 'medium':
-                return <Badge bg="warning">中</Badge>;
-            case 'high':
-                return <Badge bg="danger">高</Badge>;
-            default:
-                return <Badge bg="secondary">{priority}</Badge>;
-        }
-    };
-
-    const getTaskRowClassName = (task: Task) => {
-        const dueDate = new Date(task.dueDate);
-        const today = new Date();
-        const threeDaysFromNow = new Date(today.getTime() + (3 * 24 * 60 * 60 * 1000));
-        
-        // Clear time to compare only dates
-        today.setHours(0, 0, 0, 0);
-        threeDaysFromNow.setHours(0, 0, 0, 0);
-        dueDate.setHours(0, 0, 0, 0);
-        
-        if (task.status !== 'completed') {
-            if (dueDate < today) {
-                return 'table-danger'; // Red for overdue
-            } else if (dueDate <= threeDaysFromNow) {
-                return 'table-warning'; // Yellow for due within 3 days
-            }
-        }
-        return '';
-    };
-
-    // Add these functions for editing and deleting tasks
-    const handleEditTask = (task: Task) => {
-        setFormData({
-            ...task,
-            dueDate: new Date(task.dueDate).toISOString().split('T')[0]
-        });
-        setIsEditing(true);
-        setShowCreateModal(true);
-    };
-
-    const handleDeleteTaskPrompt = (task: Task) => {
-        setTaskToDelete(task);
-        setShowDeleteConfirm(true);
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!taskToDelete) return;
-
-        try {
-            await taskService.delete(taskToDelete._id);
-            fetchTasks(); // Refresh the task list
-            setShowDeleteConfirm(false);
-        } catch (err: any) {
-            console.error('Failed to delete task:', err);
-            setTaskError(err.response?.data?.message || 'Failed to delete task');
-        }
-    };
-
-    if (loading) return <div>Loading...</div>;
+    if (loading) {
+        return <div className="h-100 d-flex align-items-center justify-content-center"><Spinner animation="border" /></div>;
+    }
 
     return (
         <div className="h-100">
@@ -473,495 +246,263 @@ export default function ProjectManagement() {
                     <h3 className="mb-0">项目管理</h3>
                 </Card.Header>
                 <Card.Body className="overflow-auto">
-                    <div className="container-fluid">
-                        {error && <Alert variant="danger">{error}</Alert>}
-
-                        <Card className="mb-4">
-                            <Card.Header>
-                                <h5>进行中的订单</h5>
-                            </Card.Header>
-                            <Card.Body>
-                                <Table striped bordered hover responsive>
-                                    <thead>
-                                        <tr>
-                                            <th>订单号</th>
-                                            <th>截止日期</th>
-                                            <th>状态</th>
-                                            <th>客户</th>
-                                            <th>发货进度</th>
-                                            <th>操作</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {orders.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={5} className="text-center">没有进行中的订单</td>
-                                            </tr>
-                                        ) : (
-                                            orders.map(order => (
-                                                <tr key={order._id} className={getTaskRowClassName({
-                                                    _id: '', title: '', description: '', assignedTo: '', assignedBy: '', postDate: order.dueDate,
-                                                    dueDate: order.dueDate, status: 'pending', priority: 'low', orderRelated: true
-                                                } as any)}>
-                                                    <td>{order.orderNumber}</td>
-                                                    <td>{new Date(order.dueDate).toLocaleDateString()}</td>
-                                                    <td>
-                                                        {canManage ? (
-                                                            <Form.Select
-                                                                value={order.status}
-                                                                onChange={(e) => handleStatusChange(order._id, e.target.value, order.orderNumber)}
-                                                            >
-                                                                <option value="BIDDING">投标中</option>
-                                                                <option value="PENDING">待处理</option>
-                                                                <option value="PROCESSING">处理中</option>
-                                                                <option value="SHIPPED">已发货</option>
-                                                                <option value="CANCELLED">已取消</option>
-                                                                <option value="COMPLETED">已完成</option>
-                                                            </Form.Select>
-                                                        ) : (
-                                                            getOrderStatusDisplay(order.status)
-                                                        )}
-                                                    </td>
-                                                    <td>{order.customer?.companyName || 'Unknown Customer'}</td>
-                                                    <td>
-                                                        <Button
-                                                            variant="link"
-                                                            className="p-0 text-decoration-none fw-bold"
-                                                            onClick={() => handleShowProgress(order)}
-                                                        >
-                                                            {calculateShippingProgress(order)}%
-                                                        </Button>
-                                                    </td>
-                                                    <td>
-                                                        <Button
-                                                            variant="primary"
-                                                            size="sm"
-                                                            className="me-2"
-                                                            onClick={() => handleOrderClick(order.orderNumber)}
-                                                        >
-                                                            订单概览
-                                                        </Button>
-                                                        <Button
-                                                            variant="info"
-                                                            size="sm"
-                                                            className="me-2"
-                                                            onClick={() => handleTasksClick(order.orderNumber)}
-                                                        >
-                                                            任务列表
-                                                        </Button>
-                                                        <Button
-                                                            variant="success"
-                                                            size="sm"
-                                                            onClick={() => handleProductionClick(order.orderNumber)}
-                                                        >
-                                                            生产进度
-                                                        </Button>
-                                                    </td>
-                                                </tr>
-                                            ))
-                                        )}
-                                    </tbody>
-                                </Table>
-                            </Card.Body>
-                        </Card>
-
-                        {/* Active Tasks Table */}
-                        <Card className="mb-4">
-                            <Card.Header>
-                                <h5>进行中的任务</h5>
-                            </Card.Header>
-                            <Card.Body>
-                                {taskError && <Alert variant="danger">{taskError}</Alert>}
-
-                                {/* Task Filters */}
-                                <Row className="mb-3">
-                                    <Col md={2}>
-                                        <Form.Group>
-                                            <Form.Label>来自</Form.Label>
-                                            <Form.Select
-                                                value={fromFilter}
-                                                onChange={(e) => setFromFilter(e.target.value)}
-                                            >
-                                                <option value="">全部</option>
-                                                {getUniqueAssigners().map(assigner => (
-                                                    <option key={assigner} value={assigner}>{assigner}</option>
-                                                ))}
-                                            </Form.Select>
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={2}>
-                                        <Form.Group>
-                                            <Form.Label>指派给</Form.Label>
-                                            <Form.Select
-                                                value={toFilter}
-                                                onChange={(e) => setToFilter(e.target.value)}
-                                            >
-                                                <option value="">全部</option>
-                                                {getUniqueAssignees().map(assignee => (
-                                                    <option key={assignee} value={assignee}>{assignee}</option>
-                                                ))}
-                                            </Form.Select>
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={2}>
-                                        <Form.Group>
-                                            <Form.Label>优先级</Form.Label>
-                                            <Form.Select
-                                                value={priorityFilter}
-                                                onChange={(e) => setPriorityFilter(e.target.value)}
-                                            >
-                                                <option value="">全部</option>
-                                                <option value="low">低</option>
-                                                <option value="medium">中</option>
-                                                <option value="high">高</option>
-                                            </Form.Select>
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={2}>
-                                        <Form.Group>
-                                            <Form.Label>状态</Form.Label>
-                                            <Form.Select
-                                                value={statusFilter}
-                                                onChange={(e) => setStatusFilter(e.target.value)}
-                                            >
-                                                <option value="">全部</option>
-                                                <option value="pending">待办</option>
-                                                <option value="in progress">进行中</option>
-                                            </Form.Select>
-                                        </Form.Group>
-                                    </Col>
-                                    <Col md={4} className="d-flex align-items-end">
-                                        <Button
-                                            variant="outline-secondary"
-                                            onClick={clearFilters}
-                                            className="me-2"
-                                        >
-                                            清空筛选
+                    {error && <Alert variant="danger">{error}</Alert>}
+                    <Table striped bordered hover responsive>
+                        <thead>
+                            <tr>
+                                <th>订单号</th>
+                                <th>截止日期</th>
+                                <th>状态</th>
+                                <th>客户</th>
+                                <th>发货进度</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {activeOrders.map(order => (
+                                <tr key={order._id}>
+                                    <td>{order.orderNumber}</td>
+                                    <td>{new Date(order.dueDate).toLocaleDateString()}</td>
+                                    <td><Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{getOrderStatusDisplay(order.status)}</Badge></td>
+                                    <td>{order.customer?.companyName || 'Unknown Customer'}</td>
+                                    <td>{calculateShippingProgress(order)}%</td>
+                                    <td>
+                                        <Button size="sm" variant="outline-primary" className="me-2" onClick={() => navigate(`/EZERP/Orders/${order.orderNumber}`)}>
+                                            订单概览
                                         </Button>
-                                        {canManage && (
-                                            <Button
-                                                variant="primary"
-                                                onClick={handleCreateTask}
-                                            >
-                                                创建任务
-                                            </Button>
-                                        )}
-                                    </Col>
-                                </Row>
-
-                                {taskLoading ? (
-                                    <div className="text-center">加载任务...</div>
-                                ) : (
-                                    <Table striped bordered hover responsive>
-                                        <thead>
-                                            <tr>
-                                                <th>订单号</th>
-                                                <th>标题</th>
-                                                <th>来自</th>
-                                                <th>指派给</th>
-                                                <th
-                                                    onClick={() => handleSort('postDate')}
-                                                    style={{ cursor: 'pointer' }}
-                                                >
-                                                    创建时间{getSortIcon('postDate')}
-                                                </th>
-                                                <th
-                                                    onClick={() => handleSort('dueDate')}
-                                                    style={{ cursor: 'pointer' }}
-                                                >
-                                                    截止日期{getSortIcon('dueDate')}
-                                                </th>
-                                                <th>完成时间</th>
-                                                <th>优先级</th>
-                                                <th>状态</th>
-                                                <th>操作</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {filteredTasks.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={10} className="text-center">No active tasks found</td>
-                                                </tr>
-                                            ) : (
-                                                filteredTasks.map(task => (
-                                                    <tr key={task._id} className={getTaskRowClassName(task)}>
-                                                        <td>
-                                                            {task.orderNumber || '-'}
-                                                        </td>
-                                                        <td>
-                                                            {task.title}
-                                                        </td>
-                                                        <td>{task.assignedBy}</td>
-                                                        <td>{task.assignedTo}</td>
-                                                        <td>{new Date(task.postDate).toLocaleDateString()}</td>
-                                                        <td>{new Date(task.dueDate).toLocaleDateString()}</td>
-                                                        <td>
-                                                            {task.status === 'completed' && task.updatedAt 
-                                                                ? new Date(task.updatedAt).toLocaleDateString() 
-                                                                : '-'}
-                                                        </td>
-                                                        <td>{getPriorityBadge(task.priority)}</td>
-                                                        <td>{getStatusBadge(task.status)}</td>
-                                                        <td>
-                                                            <Button
-                                                                variant="outline-primary"
-                                                                size="sm"
-                                                                className="me-1"
-                                                                onClick={() => handleViewTaskDetails(task._id)}
-                                                            >
-                                                                查看详情
-                                                            </Button>
-                                                            {task.orderNumber && (
-                                                                <Button
-                                                                    variant="outline-success"
-                                                                    size="sm"
-                                                                    className="me-1"
-                                                                    onClick={() => handleProductionClick(task.orderNumber!)}
-                                                                >
-                                                                    生产进度
-                                                                </Button>
-                                                            )}
-                                                            {canManage && (
-                                                                <>
-                                                                    <Button
-                                                                        variant="outline-warning"
-                                                                        size="sm"
-                                                                        className="me-1"
-                                                                        onClick={() => handleEditTask(task)}
-                                                                    >
-                                                                        编辑
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="outline-danger"
-                                                                        size="sm"
-                                                                        onClick={() => handleDeleteTaskPrompt(task)}
-                                                                    >
-                                                                        删除
-                                                                    </Button>
-                                                                </>
-                                                            )}
-                                                        </td>
-                                                    </tr>
-                                                ))
-                                            )}
-                                        </tbody>
-                                    </Table>
-                                )}
-                            </Card.Body>
-                        </Card>
-                    </div>
+                                        <Button size="sm" variant="outline-info" className="me-2" onClick={() => { setSelectedOrder(order); setShowFeedbackModal(true); }}>
+                                            客户反馈
+                                        </Button>
+                                        <Button size="sm" variant="outline-success" className="me-2" onClick={() => { setSelectedOrder(order); setShowProcessModal(true); }}>
+                                            生产工艺
+                                        </Button>
+                                        <Button size="sm" variant="success" onClick={() => navigate(`/EZERP/PM/${order.orderNumber}/Production`)}>
+                                            生产进度
+                                        </Button>
+                                    </td>
+                                </tr>
+                            ))}
+                            {activeOrders.length === 0 && (
+                                <tr>
+                                    <td colSpan={6} className="text-center text-muted">没有进行中的订单</td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </Table>
                 </Card.Body>
             </Card>
 
-            {/* Task Details Modal */}
-            <Modal show={showTaskModal} onHide={() => setShowTaskModal(false)}>
+            <Modal show={showFeedbackModal} onHide={() => setShowFeedbackModal(false)} size="xl">
                 <Modal.Header closeButton>
-                    <Modal.Title>{selectedTask?.title}</Modal.Title>
+                    <Modal.Title>客户反馈 - {selectedOrder?.orderNumber}</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
-                    {selectedTask && (
-                        <>
-                            <h5>描述</h5>
-                            <p>{selectedTask.description}</p>
-
-                            <h5>详情</h5>
-                            <p><strong>来自:</strong> {selectedTask.assignedBy}</p>
-                            <p><strong>指派给:</strong> {selectedTask.assignedTo}</p>
-                            <p><strong>创建时间:</strong> {new Date(selectedTask.postDate).toLocaleString()}</p>
-                            <p><strong>截止日期:</strong> {new Date(selectedTask.dueDate).toLocaleString()}</p>
-                            <p><strong>状态:</strong> {getStatusBadge(selectedTask.status)}</p>
-                            <p><strong>优先级:</strong> {getPriorityBadge(selectedTask.priority)}</p>
-                        </>
-                    )}
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button variant="secondary" onClick={() => setShowTaskModal(false)}>
-                        关闭
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Create Task Modal */}
-            <Modal show={showCreateModal} onHide={() => setShowCreateModal(false)}>
-                <Modal.Header closeButton>
-                    <Modal.Title>{isEditing ? '编辑任务' : '创建新任务'}</Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    <Form>
-                        <Form.Group className="mb-3">
-                            <Form.Label>标题*</Form.Label>
-                            <Form.Control
-                                type="text"
-                                name="title"
-                                value={formData.title || ''}
-                                onChange={handleFormChange}
-                                required
-                            />
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>描述*</Form.Label>
-                            <Form.Control
-                                as="textarea"
-                                rows={3}
-                                name="description"
-                                value={formData.description || ''}
-                                onChange={handleFormChange}
-                                required
-                            />
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>指派给*</Form.Label>
-                            <Form.Select
-                                name="assignedTo"
-                                value={formData.assignedTo || ''}
-                                onChange={handleFormChange}
-                                required
-                            >
-                                <option value="">选择用户</option>
-                                {users && users.length > 0 ? (
-                                    users.map(user => (
-                                        <option key={user._id} value={user.username}>
-                                            {user.username} ({user.role})
-                                        </option>
-                                    ))
-                                ) : (
-                                    <option value="" disabled>加载用户...</option>
-                                )}
-                            </Form.Select>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>截止日期*</Form.Label>
-                            <Form.Control
-                                type="date"
-                                name="dueDate"
-                                value={formData.dueDate || ''}
-                                onChange={handleFormChange}
-                                required
-                            />
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>优先级</Form.Label>
-                            <Form.Select
-                                name="priority"
-                                value={formData.priority || 'medium'}
-                                onChange={handleFormChange}
-                            >
-                                <option value="low">低</option>
-                                <option value="medium">中</option>
-                                <option value="high">高</option>
-                            </Form.Select>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label>状态</Form.Label>
-                            <Form.Select
-                                name="status"
-                                value={formData.status || 'pending'}
-                                onChange={handleFormChange}
-                            >
-                                <option value="pending">待办</option>
-                                <option value="in progress">进行中</option>
-                            </Form.Select>
-                        </Form.Group>
-                    </Form>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button variant="secondary" onClick={() => setShowCreateModal(false)}>
-                        取消
-                    </Button>
-                    <Button variant="primary" onClick={handleSubmitTask}>
-                        {isEditing ? '保存更改' : '创建任务'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Delete Confirmation Modal */}
-            <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)}>
-                <Modal.Header closeButton>
-                    <Modal.Title>确认删除</Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    确定要删除任务 "{taskToDelete?.title}"?
-                    <p className="text-danger mt-2">此操作无法撤销。</p>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button variant="secondary" onClick={() => setShowDeleteConfirm(false)}>
-                        取消
-                    </Button>
-                    <Button variant="danger" onClick={handleConfirmDelete}>
-                        删除
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Progress Details Modal */}
-            <Modal show={showProgressModal} onHide={() => setShowProgressModal(false)} size="lg">
-                <Modal.Header closeButton>
-                    <Modal.Title>发货详情 - 订单 {selectedOrderForProgress?.orderNumber}</Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    {selectedOrderForProgress && (
-                        <>
-                            <div className="mb-3">
-                                <strong>总体进度: </strong>
-                                <span className="ms-2 badge bg-primary">
-                                    {calculateShippingProgress(selectedOrderForProgress)}%
-                                </span>
-                            </div>
-                            <Table striped bordered hover size="sm">
-                                <thead>
-                                    <tr>
-                                        <th>图号</th>
-                                        <th>版本</th>
-                                        <th>产品名称</th>
-                                        <th>总订单数</th>
-                                        <th>已发货数</th>
-                                        <th>进度</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {selectedOrderForProgress.items.map((item, index) => {
-                                        const progress = item.quantity > 0 
-                                            ? Math.round(((item.dispatchedQuantity || 0) / item.quantity) * 100) 
-                                            : 0;
-                                        return (
-                                            <tr key={index}>
-                                                <td>{item.designNumber}</td>
-                                                <td>{normalizeVersion(item.version)}</td>
-                                                <td>{item.itemName || (typeof item.itemId === 'object' ? (item.itemId as any).name : item.itemId)}</td>
-                                                <td>{item.quantity}</td>
-                                                <td>{item.dispatchedQuantity || 0}</td>
-                                                <td>
-                                                    <div className="d-flex align-items-center">
-                                                        <div className="progress flex-grow-1" style={{ height: '10px' }}>
-                                                            <div 
-                                                                className={`progress-bar ${progress === 100 ? 'bg-success' : 'bg-primary'}`}
-                                                                role="progressbar" 
-                                                                style={{ width: `${progress}%` }} 
-                                                                aria-valuenow={progress} 
-                                                                aria-valuemin={0} 
-                                                                aria-valuemax={100}
-                                                            ></div>
+                    <Table bordered hover responsive>
+                        <thead>
+                            <tr>
+                                <th>图号</th>
+                                <th>名称</th>
+                                <th>客户接收</th>
+                                <th>反馈条目</th>
+                                <th>新增反馈</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {selectedOrder?.items.map(item => {
+                                const key = orderItemKey(item);
+                                return (
+                                    <tr key={key}>
+                                        <td>{item.designNumber} {normalizeVersion(item.version)}</td>
+                                        <td>{item.itemName}</td>
+                                        <td>
+                                            {canSalesEdit ? (
+                                                <Button
+                                                    size="sm"
+                                                    variant={item.customerAccepted ? 'success' : 'outline-secondary'}
+                                                    onClick={() => handleToggleAccepted(item)}
+                                                >
+                                                    {item.customerAccepted ? '客户已接收' : '未接收'}
+                                                </Button>
+                                            ) : (
+                                                item.customerAccepted ? <Badge bg="success">客户已接收</Badge> : <Badge bg="secondary">未接收</Badge>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {(item.customerFeedback || []).length === 0 ? <span className="text-muted">无</span> : (
+                                                <div className="d-flex flex-column gap-2">
+                                                    {(item.customerFeedback || []).map(feedback => (
+                                                        <div key={feedback._id} className="border rounded p-2">
+                                                            <div className="d-flex justify-content-between gap-3">
+                                                                <div>{feedback.content}</div>
+                                                                <small className="text-muted flex-shrink-0">{formatDateTime(feedback.createdAt)}</small>
+                                                            </div>
+                                                            <div className="d-flex align-items-center gap-2 mt-1">
+                                                                {canSalesEdit ? (
+                                                                    <Button
+                                                                        size="sm"
+                                                                        variant={feedback.status === '已处理' ? 'success' : 'outline-warning'}
+                                                                        onClick={() => handleToggleFeedbackStatus(item, feedback._id, feedback.status)}
+                                                                    >
+                                                                        {feedback.status}
+                                                                    </Button>
+                                                                ) : (
+                                                                    <Badge bg={feedback.status === '已处理' ? 'success' : 'warning'}>{feedback.status}</Badge>
+                                                                )}
+                                                            </div>
                                                         </div>
-                                                        <span className="ms-2 small">{progress}%</span>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </Table>
-                        </>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td style={{ minWidth: 260 }}>
+                                            {canSalesEdit ? (
+                                                <div className="d-flex gap-2">
+                                                    <Form.Control
+                                                        size="sm"
+                                                        value={newFeedback[key] || ''}
+                                                        onChange={(e) => setNewFeedback(prev => ({ ...prev, [key]: e.target.value }))}
+                                                        placeholder="填写客户反馈"
+                                                    />
+                                                    <Button size="sm" onClick={() => handleAddFeedback(item)}>添加</Button>
+                                                </div>
+                                            ) : (
+                                                <span className="text-muted">只读</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+                </Modal.Body>
+            </Modal>
+
+            <Modal show={showProcessModal} onHide={() => setShowProcessModal(false)} size="xl">
+                <Modal.Header closeButton>
+                    <Modal.Title>生产工艺 - {selectedOrder?.orderNumber}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    <Table bordered hover responsive>
+                        <thead>
+                            <tr>
+                                <th>图号</th>
+                                <th>名称</th>
+                                <th>生产流程</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {selectedOrder?.items.map(item => (
+                                <tr key={orderItemKey(item)}>
+                                    <td>{item.designNumber} {normalizeVersion(item.version)}</td>
+                                    <td>{item.itemName}</td>
+                                    <td>
+                                        {(item.productionProcess || []).length === 0 ? <span className="text-muted">未设置</span> : (
+                                            <div className="d-flex flex-wrap gap-2">
+                                                {[...(item.productionProcess || [])].sort((a, b) => a.sequence - b.sequence).map(step => (
+                                                    <Button key={step._id} size="sm" variant="outline-secondary" onClick={() => openStepInfo(item, step)}>
+                                                        {step.sequence}. {PROCESS_LABELS[step.type]}
+                                                    </Button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </td>
+                                    <td>
+                                        {canSetProcess && (
+                                            <>
+                                                <Button size="sm" variant="outline-primary" className="me-2" onClick={() => openProcessEditor(item)}>
+                                                    {(item.productionProcess || []).length === 0 ? '添加生产流程' : '编辑生产流程'}
+                                                </Button>
+                                                <Button size="sm" variant="outline-success" onClick={() => importTemplate(item)}>
+                                                    一键导入模版流程
+                                                </Button>
+                                            </>
+                                        )}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </Table>
+                </Modal.Body>
+            </Modal>
+
+            <Modal show={!!editingProcessItem && !editingStep} onHide={() => { setEditingProcessItem(null); setShowProcessModal(true); }} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>编辑生产流程 - {editingProcessItem?.designNumber}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    <Table bordered hover>
+                        <thead>
+                            <tr>
+                                <th>顺序</th>
+                                <th>流程</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {processDraft.map((step, index) => (
+                                <tr key={step._id}>
+                                    <td>{index + 1}</td>
+                                    <td>
+                                        <Form.Select value={step.type} onChange={(e) => updateProcessStepType(index, e.target.value as ProcessStepType)}>
+                                            {PROCESS_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                        </Form.Select>
+                                    </td>
+                                    <td>
+                                        <Button size="sm" variant="outline-secondary" className="me-1" onClick={() => moveProcessStep(index, -1)}>上移</Button>
+                                        <Button size="sm" variant="outline-secondary" className="me-1" onClick={() => moveProcessStep(index, 1)}>下移</Button>
+                                        <Button size="sm" variant="outline-danger" onClick={() => removeProcessStep(index)}>删除</Button>
+                                    </td>
+                                </tr>
+                            ))}
+                            {processDraft.length === 0 && <tr><td colSpan={3} className="text-center text-muted">暂无流程</td></tr>}
+                        </tbody>
+                    </Table>
+                    <Button variant="outline-primary" onClick={addProcessStep}>添加流程</Button>
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="secondary" onClick={() => { setEditingProcessItem(null); setShowProcessModal(true); }}>取消</Button>
+                    <Button onClick={saveProcessDraft}>保存流程</Button>
+                </Modal.Footer>
+            </Modal>
+
+            <Modal show={!!editingStep} onHide={() => { setEditingStep(null); setEditingProcessItem(null); }} size="lg">
+                <Modal.Header closeButton>
+                    <Modal.Title>{editingStep ? PROCESS_LABELS[editingStep.type] : ''}补充信息</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {editingStep && (
+                        <Row>
+                            {STEP_INFO_FIELDS[editingStep.type].map(field => {
+                                const info = stepDraft[field.field] || {};
+                                const readOnly = !canEditStepInfo(editingStep);
+                                return (
+                                    <Col md={6} key={`${field.field}-${field.key}`}>
+                                        <Form.Group className="mb-3">
+                                            <Form.Label>{field.label}</Form.Label>
+                                            <Form.Control
+                                                type={field.type || 'text'}
+                                                value={info[field.key] ?? ''}
+                                                disabled={readOnly}
+                                                placeholder={field.placeholder}
+                                                onChange={(e) => setStepDraft((prev: any) => ({
+                                                    ...prev,
+                                                    [field.field]: {
+                                                        ...(prev[field.field] || {}),
+                                                        [field.key]: field.type === 'number' ? Number(e.target.value) : e.target.value
+                                                    }
+                                                }))}
+                                            />
+                                        </Form.Group>
+                                    </Col>
+                                );
+                            })}
+                        </Row>
                     )}
                 </Modal.Body>
                 <Modal.Footer>
-                    <Button variant="secondary" onClick={() => setShowProgressModal(false)}>
-                        关闭
-                    </Button>
+                    <Button variant="secondary" onClick={() => { setEditingStep(null); setEditingProcessItem(null); }}>关闭</Button>
+                    {canEditStepInfo(editingStep) && <Button onClick={saveStepInfo}>保存</Button>}
                 </Modal.Footer>
             </Modal>
         </div>

@@ -1,34 +1,81 @@
 import Order from './model.js';
 import Item from '../Items/model.js';
-import { OrderStatus, PaymentStatus } from './schema.js';
-import { ensureOrderFolder } from '../utils/fileStorage.js';
+import { OrderStatus, PaymentStatus, FeedbackStatus, ProcessStepType } from './schema.js';
+import { ensureItemFolder, ensureOrderFolder } from '../utils/fileStorage.js';
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeProductVersion, versionQuery } from '../utils/productVersion.js';
 
 class OrderDAO {
-    async syncOrderItemFolders(order) {
-        const folderPath = ensureOrderFolder(order.orderNumber);
-        if (!folderPath || !Array.isArray(order.items)) return folderPath;
+    getTemplateProductionProcess(updatedBy = '') {
+        return [
+            ProcessStepType.CUTTING,
+            ProcessStepType.MACHINING,
+            ProcessStepType.SURFACE,
+            ProcessStepType.SECONDARY_MACHINING,
+            ProcessStepType.WIRE_THREAD_INSERT
+        ].map((type, index) => ({
+            _id: uuidv4(),
+            type,
+            sequence: index + 1,
+            updatedBy,
+            updatedAt: new Date()
+        }));
+    }
 
-        const itemIds = order.items
-            .map(item => item.itemId?.toString?.() || item.itemId)
-            .filter(Boolean);
-        const designNumbers = order.items
-            .map(item => item.designNumber)
-            .filter(Boolean);
+    normalizeProductionProcess(steps = [], updatedBy = '') {
+        return steps.map((step, index) => ({
+            _id: step._id || uuidv4(),
+            type: step.type,
+            sequence: Number(step.sequence) || index + 1,
+            cuttingInfo: step.cuttingInfo || {},
+            machiningInfo: step.machiningInfo || {},
+            surfaceInfo: step.surfaceInfo || {},
+            secondaryMachiningInfo: step.secondaryMachiningInfo || {},
+            wireThreadInsertInfo: step.wireThreadInsertInfo || {},
+            updatedBy: step.updatedBy || updatedBy,
+            updatedAt: new Date()
+        })).sort((a, b) => a.sequence - b.sequence);
+    }
 
-        if (itemIds.length > 0 || designNumbers.length > 0) {
-            await Item.updateMany(
-                {
-                    $or: [
-                        ...(itemIds.length > 0 ? [{ _id: { $in: itemIds } }] : []),
-                        ...(designNumbers.length > 0 ? [{ designNumber: { $in: designNumbers } }] : [])
-                    ]
-                },
-                { $set: { folderPath } }
-            );
+    hasSupplementInfo(step) {
+        const infoByType = {
+            [ProcessStepType.CUTTING]: step.cuttingInfo,
+            [ProcessStepType.MACHINING]: step.machiningInfo,
+            [ProcessStepType.SECONDARY_MACHINING]: step.secondaryMachiningInfo,
+            [ProcessStepType.SURFACE]: step.surfaceInfo,
+            [ProcessStepType.WIRE_THREAD_INSERT]: step.wireThreadInsertInfo
+        };
+        const info = infoByType[step.type] || {};
+        return Object.values(info).some(value => value !== undefined && value !== null && value !== '');
+    }
+
+    deriveOrderStatus(order) {
+        if (!order || order.status === OrderStatus.CANCELLED || order.status === OrderStatus.BIDDING) {
+            return order?.status;
         }
 
+        const items = order.items || [];
+        if (items.length > 0 && items.every(item => item.customerAccepted)) {
+            return OrderStatus.COMPLETED;
+        }
+        if (items.some(item => (item.productionProcess || []).some(step => this.hasSupplementInfo(step)))) {
+            return OrderStatus.SHIPPED;
+        }
+        if (items.some(item => (item.productionProcess || []).length > 0)) {
+            return OrderStatus.PROCESSING;
+        }
+        return OrderStatus.PENDING;
+    }
+
+    async saveWithAutoStatus(order) {
+        order.status = this.deriveOrderStatus(order) || OrderStatus.PENDING;
+        order.updatedAt = new Date();
+        await order.save();
+        return order;
+    }
+
+    async syncOrderItemFolders(order) {
+        const folderPath = ensureOrderFolder(order.orderNumber);
         return folderPath;
     }
 
@@ -57,12 +104,13 @@ class OrderDAO {
             size: product.size,
             standard: product.standard,
             description: product.description || `由产品 [${product.designNumber}] ${version} 自动创建机加工半成品`,
-            folderPath: orderFolder || product.folderPath
+            folderPath: product.folderPath || ensureItemFolder(product.designNumber),
+            orderNumber: product.orderNumber || ''
         });
         return await semiProduct.save();
     }
 
-    async resolveOrderItem(item, orderFolder) {
+    async resolveOrderItem(item, orderFolder, orderNumber = '') {
         const version = normalizeProductVersion(item.version);
         const baseItem = item.itemId ? await Item.findById(item.itemId) : null;
         const designNumber = item.designNumber || baseItem?.designNumber;
@@ -86,7 +134,8 @@ class OrderDAO {
                     size: baseItem.size,
                     standard: baseItem.standard,
                     description: baseItem.description || `由产品 [${designNumber}] ${version} 自动创建`,
-                    folderPath: orderFolder || baseItem.folderPath
+                    folderPath: orderFolder || baseItem.folderPath || ensureItemFolder(designNumber),
+                    orderNumber: orderNumber || item.orderNumber || baseItem.orderNumber || ''
                 });
                 await effectiveItem.save();
                 await this.createSemiProductForVersionIfNeeded(effectiveItem, orderFolder);
@@ -111,14 +160,18 @@ class OrderDAO {
             version,
             quantity: item.quantity,
             dispatchedQuantity: item.dispatchedQuantity || 0,
-            price: item.price
+            price: item.price,
+            customerAccepted: item.customerAccepted || false,
+            customerAcceptedAt: item.customerAcceptedAt,
+            customerFeedback: item.customerFeedback || [],
+            productionProcess: this.normalizeProductionProcess(item.productionProcess || [])
         };
     }
 
-    async resolveOrderItems(items, orderFolder) {
+    async resolveOrderItems(items, orderFolder, orderNumber = '') {
         const resolved = [];
         for (const item of items) {
-            resolved.push(await this.resolveOrderItem(item, orderFolder));
+            resolved.push(await this.resolveOrderItem(item, orderFolder, orderNumber));
         }
         return resolved;
     }
@@ -156,18 +209,18 @@ class OrderDAO {
             // orderImage should already be set to the relative path from the upload route
             // Validate each item
             const orderFolder = ensureOrderFolder(orderData.orderNumber);
-            const resolvedItems = await this.resolveOrderItems(orderData.items, orderFolder);
+            const resolvedItems = await this.resolveOrderItems(orderData.items, orderFolder, orderData.orderNumber);
             const order = new Order({
                 ...orderData,
                 items: resolvedItems,
                 orderImage: orderData.orderImage || orderFolder,
                 _id: orderData._id || `ORD-${uuidv4().substring(0, 8)}`,
-                status: orderData.status || OrderStatus.PENDING,
+                status: OrderStatus.PENDING,
                 paymentStatus: orderData.paymentStatus || PaymentStatus.PENDING,
                 createdAt: new Date(),
                 updatedAt: new Date()
             });
-            const savedOrder = await order.save();
+            const savedOrder = await this.saveWithAutoStatus(order);
             await this.syncOrderItemFolders(savedOrder);
             return savedOrder;
         } catch (error) {
@@ -198,13 +251,13 @@ class OrderDAO {
             order.items.push(await this.resolveOrderItem({
                 ...itemData,
                 dispatchedQuantity: 0
-            }, orderFolder));
+            }, orderFolder, order.orderNumber));
 
             // Recalculate totalAmount
             order.totalAmount = order.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
             order.updatedAt = new Date();
 
-            await order.save();
+            await this.saveWithAutoStatus(order);
             return order;
         } catch (error) {
             throw new Error(`Error adding item to order: ${error.message}`);
@@ -307,7 +360,7 @@ class OrderDAO {
             const orderFolder = updateData.orderNumber ? ensureOrderFolder(updateData.orderNumber) : null;
             const resolvedUpdateData = { ...updateData };
             if (Array.isArray(updateData.items)) {
-                resolvedUpdateData.items = await this.resolveOrderItems(updateData.items, orderFolder);
+                resolvedUpdateData.items = await this.resolveOrderItems(updateData.items, orderFolder, updateData.orderNumber);
                 resolvedUpdateData.totalAmount = resolvedUpdateData.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
             }
             const order = await Order.findByIdAndUpdate(
@@ -321,11 +374,87 @@ class OrderDAO {
             );
             if (order) {
                 await this.syncOrderItemFolders(order);
+                await this.saveWithAutoStatus(order);
             }
             return order;
         } catch (error) {
             throw new Error(`Error updating order: ${error.message}`);
         }
+    }
+
+    findOrderItem(order, itemId) {
+        const item = order.items.id?.(itemId) || order.items.find(it => String(it._id) === itemId || String(it.itemId) === itemId);
+        if (!item) {
+            throw new Error('Order item not found');
+        }
+        return item;
+    }
+
+    async markCustomerAccepted(orderId, itemId, accepted = true) {
+        const order = await Order.findById(orderId);
+        if (!order) throw new Error('Order not found');
+        const item = this.findOrderItem(order, itemId);
+        item.customerAccepted = Boolean(accepted);
+        item.customerAcceptedAt = accepted ? new Date() : undefined;
+        return await this.saveWithAutoStatus(order);
+    }
+
+    async addCustomerFeedback(orderId, itemId, feedbackData) {
+        const order = await Order.findById(orderId);
+        if (!order) throw new Error('Order not found');
+        const item = this.findOrderItem(order, itemId);
+        item.customerFeedback.push({
+            _id: uuidv4(),
+            content: feedbackData.content,
+            status: FeedbackStatus.PROCESSING,
+            createdBy: feedbackData.createdBy || '',
+            createdAt: new Date(),
+            updatedAt: new Date()
+        });
+        return await this.saveWithAutoStatus(order);
+    }
+
+    async updateCustomerFeedback(orderId, itemId, feedbackId, feedbackData) {
+        const order = await Order.findById(orderId);
+        if (!order) throw new Error('Order not found');
+        const item = this.findOrderItem(order, itemId);
+        const feedback = item.customerFeedback.find(row => row._id === feedbackId);
+        if (!feedback) throw new Error('Customer feedback not found');
+        if (feedbackData.content !== undefined) feedback.content = feedbackData.content;
+        if (feedbackData.status !== undefined) feedback.status = feedbackData.status;
+        feedback.updatedAt = new Date();
+        return await this.saveWithAutoStatus(order);
+    }
+
+    async setProductionProcess(orderId, itemId, steps, updatedBy = '') {
+        const order = await Order.findById(orderId);
+        if (!order) throw new Error('Order not found');
+        const item = this.findOrderItem(order, itemId);
+        item.productionProcess = this.normalizeProductionProcess(steps, updatedBy);
+        return await this.saveWithAutoStatus(order);
+    }
+
+    async importTemplateProductionProcess(orderId, itemId, updatedBy = '') {
+        return await this.setProductionProcess(orderId, itemId, this.getTemplateProductionProcess(updatedBy), updatedBy);
+    }
+
+    async updateProductionProcessStep(orderId, itemId, stepId, stepData, updatedBy = '') {
+        const order = await Order.findById(orderId);
+        if (!order) throw new Error('Order not found');
+        const item = this.findOrderItem(order, itemId);
+        const step = item.productionProcess.find(row => row._id === stepId);
+        if (!step) throw new Error('Production process step not found');
+        ['cuttingInfo', 'machiningInfo', 'surfaceInfo', 'secondaryMachiningInfo', 'wireThreadInsertInfo'].forEach(field => {
+            if (stepData[field] !== undefined) {
+                step[field] = { ...(step[field]?.toObject ? step[field].toObject() : step[field] || {}), ...stepData[field] };
+            }
+        });
+        if (stepData.type) step.type = stepData.type;
+        if (stepData.sequence) step.sequence = stepData.sequence;
+        step.updatedBy = updatedBy;
+        step.updatedAt = new Date();
+        item.productionProcess = this.normalizeProductionProcess(item.productionProcess, updatedBy);
+        return await this.saveWithAutoStatus(order);
     }
 
     async updateOrderImage(id, folderPath) {
@@ -386,7 +515,7 @@ class OrderDAO {
                 quantity: target.quantity,
                 dispatchedQuantity: target.dispatchedQuantity || 0,
                 price: target.price
-            }, ensureOrderFolder(order.orderNumber));
+            }, ensureOrderFolder(order.orderNumber), order.orderNumber);
             target.itemId = resolved.itemId;
             target.itemName = resolved.itemName;
             target.designNumber = resolved.designNumber;
@@ -395,7 +524,7 @@ class OrderDAO {
 
         order.totalAmount = order.items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
         order.updatedAt = new Date();
-        await order.save();
+        await this.saveWithAutoStatus(order);
         return order;
     }
     // Update payment status
@@ -443,7 +572,7 @@ class OrderDAO {
 
             order.markModified('items');
             order.updatedAt = new Date();
-            await order.save();
+            await this.saveWithAutoStatus(order);
             return order;
         } catch (error) {
             throw new Error(`Error updating dispatched quantities: ${error.message}`);

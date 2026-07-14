@@ -1,7 +1,7 @@
-import { useState, useEffect, ChangeEvent, useRef } from 'react';
-import { Card, Button, Form, Alert, Spinner, Table, Container } from 'react-bootstrap';
+import { useState, useEffect, ChangeEvent } from 'react';
+import { Card, Button, Form, Alert, Spinner, Table, Container, Row, Col } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
-import { inventoryRecordService, itemService, messageService } from '../services/api';
+import { authService, inventoryRecordService, itemService, messageService, orderService, supplierService } from '../services/api';
 
 interface InventoryChangeProps {
     type: 'in' | 'out';
@@ -28,6 +28,13 @@ interface InventoryItem {
     quantity: number;
 }
 
+interface MaterialBatchRow {
+    name: string;
+    material: string;
+    size: string;
+    weight: number;
+}
+
 const normalizeVersion = (value?: string) => {
     const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
     return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
@@ -39,17 +46,21 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
     const [filteredAvailableItems, setFilteredAvailableItems] = useState<Item[]>([]);
     const [itemSearchTerm, setItemSearchTerm] = useState('');
     const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+    const [orders, setOrders] = useState<any[]>([]);
+    const [users, setUsers] = useState<any[]>([]);
+    const [suppliers, setSuppliers] = useState<any[]>([]);
+    const [selectedOrderId, setSelectedOrderId] = useState('');
+    const [producer, setProducer] = useState('');
+    const [producerType, setProducerType] = useState<'employee' | 'supplier' | ''>('');
+    const [materialBatchRows, setMaterialBatchRows] = useState<MaterialBatchRow[]>([]);
     const [description, setDescription] = useState('');
-    const [inventoryDate, setInventoryDate] = useState(new Date().toISOString().split('T')[0]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
-    const [importing, setImporting] = useState(false);
-    const [importResult, setImportResult] = useState<any>(null);
-    const importFileInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
         fetchItems();
+        fetchReferenceData();
     }, []);
 
     useEffect(() => {
@@ -84,6 +95,21 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
         }
     };
 
+    const fetchReferenceData = async () => {
+        try {
+            const [ordersRes, usersRes, suppliersRes] = await Promise.all([
+                orderService.getAll(),
+                authService.getAllUsers(),
+                supplierService.getAll()
+            ]);
+            setOrders((ordersRes.data as any[]) || []);
+            setUsers((usersRes.data as any[]) || []);
+            setSuppliers((suppliersRes.data as any[]) || []);
+        } catch (err) {
+            console.error('Failed to fetch reference data:', err);
+        }
+    };
+
     const addInventoryItem = (item: Item) => {
         // Check if already added
         if (inventoryItems.some((ii: InventoryItem) => ii.itemId === item._id)) {
@@ -105,20 +131,53 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
         setInventoryItems(newItems);
     };
 
+    const addMaterialBatchRow = () => {
+        setMaterialBatchRows(prev => [...prev, { name: '', material: '', size: '', weight: 0 }]);
+    };
+
+    const updateMaterialBatchRow = (index: number, field: keyof MaterialBatchRow, value: string | number) => {
+        setMaterialBatchRows(prev => prev.map((row, idx) => idx === index ? { ...row, [field]: value } : row));
+    };
+
+    const removeMaterialBatchRow = (index: number) => {
+        setMaterialBatchRows(prev => prev.filter((_, idx) => idx !== index));
+    };
+
+    const addOrderProducts = (orderId: string) => {
+        setSelectedOrderId(orderId);
+        const order = orders.find(o => o._id === orderId);
+        if (!order) return;
+        const additions = (order.items || []).map((orderItem: any) => {
+            const itemId = typeof orderItem.itemId === 'string' ? orderItem.itemId : orderItem.itemId?._id;
+            return { itemId, quantity: orderItem.quantity || 1 };
+        }).filter((row: InventoryItem) => row.itemId && !inventoryItems.some(existing => existing.itemId === row.itemId));
+        setInventoryItems(prev => [...prev, ...additions]);
+    };
+
     const handleSubmit = async () => {
         if (!currentUser || !currentUser.username) {
             setError('用户信息不可用');
             return;
         }
 
+        const isMaterialBatchMode = type === 'in' && materialBatchRows.length > 0;
+
+        if (isMaterialBatchMode) {
+            const invalidRows = materialBatchRows.some(row => !row.name || !row.material || !row.size || !row.weight || row.weight <= 0);
+            if (invalidRows) {
+                setError('请填写所有原料的锭子号/名称、材质、尺寸和重量');
+                return;
+            }
+        }
+
         // Validate form
-        if (inventoryItems.length === 0) {
+        if (!isMaterialBatchMode && inventoryItems.length === 0) {
             setError('请至少添加一个物品');
             return;
         }
 
         const hasEmptyItems = inventoryItems.some(item => !item.itemId || item.quantity <= 0);
-        if (hasEmptyItems) {
+        if (!isMaterialBatchMode && hasEmptyItems) {
             setError('请填写所有物品信息，数量必须大于0');
             return;
         }
@@ -140,20 +199,40 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             setLoading(true);
             setError(null);
 
-            // Create inventory record
-            const recordData = {
-                items: inventoryItems,
-                type: type,
+            let finalInventoryItems = inventoryItems;
+            let createdMaterialItems: Item[] = [];
+            if (isMaterialBatchMode) {
+                const createdItems = await Promise.all(materialBatchRows.map(row => itemService.create({
+                    name: row.name,
+                    type: 'MATERIAL',
+                    quantity: 0,
+                    size: row.size,
+                    material: row.material,
+                    standard: row.material,
+                    weight: row.weight,
+                    description: `原料批量入库创建: ${row.name}`
+                })));
+                createdMaterialItems = createdItems.map((res: any) => res.data as Item);
+                finalInventoryItems = createdItems.map((res: any, index) => ({
+                    itemId: res.data._id,
+                    quantity: Number(materialBatchRows[index].weight)
+                }));
+            }
+
+            await Promise.all(finalInventoryItems.map(invItem => inventoryRecordService.create({
+                items: [invItem],
+                type,
                 byUser: currentUser.username,
                 description: description || undefined,
-                inventoryDate
-            };
-
-            await inventoryRecordService.create(recordData);
+                orderId: selectedOrderId || undefined,
+                producer: producer || undefined,
+                producerType: producerType || undefined
+            })));
 
             // Create message notification
-            const itemsWithDetails = inventoryItems.map(invItem => {
-                const itemData = items.find(i => i._id === invItem.itemId);
+            const allKnownItems = [...items, ...createdMaterialItems];
+            const itemsWithDetails = finalInventoryItems.map(invItem => {
+                const itemData = allKnownItems.find(i => i._id === invItem.itemId);
                 return `${itemData?.name || '未知'} (图号: ${itemData?.designNumber || '-'} ${normalizeVersion(itemData?.version)}) [${getItemTypeDisplay(itemData?.type || '')}] x ${invItem.quantity}`;
             });
 
@@ -166,10 +245,11 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
 
             await messageService.create(messageData);
 
-            setSuccess(`${type === 'in' ? '入库' : '出库'}记录已创建，等待确认后生效`);
+            setSuccess(`${finalInventoryItems.length} 条${type === 'in' ? '入库' : '出库'}记录已创建，等待分别质检和确认后生效`);
             
             // Reset form
             setInventoryItems([]);
+            setMaterialBatchRows([]);
             setDescription('');
             
             // Auto redirect after 2 seconds
@@ -182,25 +262,6 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
             setError('创建记录失败，请重试');
         } finally {
             setLoading(false);
-        }
-    };
-
-    const handleBatchImportFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (!file || !currentUser?.username) return;
-
-        try {
-            setImporting(true);
-            setError(null);
-            const response = await inventoryRecordService.batchImport(file, currentUser.username);
-            const result = (response.data as any).data || response.data;
-            setImportResult(result);
-            setSuccess(`批量导入完成：创建 ${result.recordsCreated} 条入库记录，共 ${result.totalQuantity} 件`);
-        } catch (err: any) {
-            setError(err.response?.data?.message || '批量导入失败');
-        } finally {
-            setImporting(false);
-            if (importFileInputRef.current) importFileInputRef.current.value = '';
         }
     };
 
@@ -259,33 +320,6 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                         {type === 'in' ? '📥 入库操作' : '📤 出库操作'}
                     </h3>
                     <div className="d-flex gap-2">
-                        {type === 'in' && (
-                            <>
-                                <Button
-                                    variant="outline-success"
-                                    as="a"
-                                    href={inventoryRecordService.getBatchImportTemplateUrl()}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                >
-                                    下载导入模板
-                                </Button>
-                                <Button
-                                    variant="success"
-                                    onClick={() => importFileInputRef.current?.click()}
-                                    disabled={importing}
-                                >
-                                    {importing ? '导入中...' : 'Excel 批量入库'}
-                                </Button>
-                                <input
-                                    ref={importFileInputRef}
-                                    type="file"
-                                    accept=".xlsx,.xls"
-                                    className="d-none"
-                                    onChange={handleBatchImportFileChange}
-                                />
-                            </>
-                        )}
                         <Button variant="outline-secondary" onClick={onBack}>
                             返回
                         </Button>
@@ -294,26 +328,82 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                 <Card.Body>
                     {error && <Alert variant="danger">{error}</Alert>}
                     {success && <Alert variant="success">{success}</Alert>}
-                    {importResult?.errors?.length > 0 && (
-                        <Alert variant="warning">
-                            <div className="fw-bold mb-2">部分行导入失败：</div>
-                            <ul className="mb-0">
-                                {importResult.errors.map((err: any) => (
-                                    <li key={err.row}>第 {err.row} 行：{err.error}</li>
-                                ))}
-                            </ul>
-                        </Alert>
+                    {type === 'in' && (
+                        <div className="mb-4">
+                            <Row className="g-3">
+                                <Col md={4}>
+                                    <Form.Group>
+                                        <Form.Label>订单号</Form.Label>
+                                        <Form.Select value={selectedOrderId} onChange={(e) => addOrderProducts(e.target.value)}>
+                                            <option value="">不关联订单</option>
+                                            {orders.map(order => (
+                                                <option key={order._id} value={order._id}>{order.orderNumber}</option>
+                                            ))}
+                                        </Form.Select>
+                                    </Form.Group>
+                                </Col>
+                                <Col md={4}>
+                                    <Form.Group>
+                                        <Form.Label>生产者类型</Form.Label>
+                                        <Form.Select value={producerType} onChange={(e) => { setProducerType(e.target.value as any); setProducer(''); }}>
+                                            <option value="">未指定</option>
+                                            <option value="employee">员工</option>
+                                            <option value="supplier">供应商</option>
+                                        </Form.Select>
+                                    </Form.Group>
+                                </Col>
+                                <Col md={4}>
+                                    <Form.Group>
+                                        <Form.Label>生产者</Form.Label>
+                                        <Form.Select value={producer} onChange={(e) => setProducer(e.target.value)} disabled={!producerType}>
+                                            <option value="">请选择</option>
+                                            {(producerType === 'employee' ? users : suppliers).map(person => (
+                                                <option key={person._id || person.username} value={person.username || person.CompanyNickname || person.companyName}>
+                                                    {person.username || person.CompanyNickname || person.companyName}
+                                                </option>
+                                            ))}
+                                        </Form.Select>
+                                    </Form.Group>
+                                </Col>
+                            </Row>
+                        </div>
                     )}
 
                     {type === 'in' && (
-                        <Form.Group className="mb-4">
-                            <Form.Label>入库日期</Form.Label>
-                            <Form.Control
-                                type="date"
-                                value={inventoryDate}
-                                onChange={(e) => setInventoryDate(e.target.value)}
-                            />
-                        </Form.Group>
+                        <div className="mb-4">
+                            <div className="d-flex justify-content-between align-items-center mb-2">
+                                <h5>原料批量入库</h5>
+                                <Button variant="outline-primary" size="sm" onClick={addMaterialBatchRow}>
+                                    添加原料
+                                </Button>
+                            </div>
+                            {materialBatchRows.length > 0 && (
+                                <Table bordered hover responsive>
+                                    <thead>
+                                        <tr>
+                                            <th>锭子号/名称</th>
+                                            <th>材质</th>
+                                            <th>尺寸</th>
+                                            <th>重量</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {materialBatchRows.map((row, index) => (
+                                            <tr key={index}>
+                                                <td><Form.Control value={row.name} onChange={(e) => updateMaterialBatchRow(index, 'name', e.target.value)} /></td>
+                                                <td><Form.Control value={row.material} onChange={(e) => updateMaterialBatchRow(index, 'material', e.target.value)} /></td>
+                                                <td><Form.Control value={row.size} onChange={(e) => updateMaterialBatchRow(index, 'size', e.target.value)} /></td>
+                                                <td><Form.Control type="number" min="0" value={row.weight} onChange={(e) => updateMaterialBatchRow(index, 'weight', Number(e.target.value))} /></td>
+                                                <td>
+                                                    <Button variant="outline-danger" size="sm" onClick={() => removeMaterialBatchRow(index)}>删除</Button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            )}
+                        </div>
                     )}
 
                     {/* Items Selection */}
@@ -385,6 +475,8 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                         <th>图号</th>
                                         <th>版本</th>
                                         <th>名称</th>
+                                        <th>类型</th>
+                                        <th>订单号</th>
                                         <th>当前库存</th>
                                         <th>{type === 'in' ? '入库数量' : '出库数量'}</th>
                                         <th>操作</th>
@@ -398,6 +490,8 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                                 <td>{itemData?.designNumber || '-'}</td>
                                                 <td>{normalizeVersion(itemData?.version)}</td>
                                                 <td>{itemData?.name || '加载中...'}</td>
+                                                <td>{getItemTypeDisplay(itemData?.type || '')}</td>
+                                                <td>{itemData?.orderNumber || '-'}</td>
                                             <td>
                                                     {invItem.itemId ? getItemCurrentStock(invItem.itemId) : '-'}
                                             </td>
@@ -454,7 +548,7 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                         <Button
                             variant={type === 'in' ? 'success' : 'warning'}
                             onClick={handleSubmit}
-                            disabled={loading || inventoryItems.length === 0}
+                            disabled={loading || (inventoryItems.length === 0 && materialBatchRows.length === 0)}
                         >
                             {loading ? (
                                 <>

@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { Card, Table, Button, Badge, Spinner, Form, Modal, ListGroup } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { taskService, messageService, inventoryRecordService } from '../services/api';
+import { taskService, messageService, inventoryRecordService, orderService } from '../services/api';
 import SummaryBadge from './SummaryBadge';
+import { hasAnyRole, Role } from '../utils/roles';
 
 // Generate a random ID for messages
 /* const generateMessageId = () => {
@@ -42,7 +43,7 @@ type SortDirection = 'asc' | 'desc';
 
 interface InboundRecordDetail {
     recordId: string;
-    inventoryDate: string;
+    createdAt: string;
     itemName: string;
     designNumber: string;
     version?: string;
@@ -118,6 +119,7 @@ export default function Overview() {
     const [productionOverviewLoading, setProductionOverviewLoading] = useState(true);
     const [productionOverviewError, setProductionOverviewError] = useState<string | null>(null);
     const [selectedInboundBucket, setSelectedInboundBucket] = useState<TodayInboundBucket | null>(null);
+    const [alerts, setAlerts] = useState<Array<{ title: string; content: string; variant: string; action?: string }>>([]);
 
     const normalizeVersion = (value?: string) => {
         const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
@@ -127,10 +129,104 @@ export default function Overview() {
     useEffect(() => {
         fetchUserTasks();
         fetchProductionOverview();
+        fetchRoleAlerts();
         if (currentUser && currentUser.username) {
             fetchMessages();
         }
     }, [currentUser]);
+
+    const fetchRoleAlerts = async () => {
+        if (!currentUser) return;
+        try {
+            const [ordersRes, recordsRes] = await Promise.all([
+                orderService.getAll(),
+                inventoryRecordService.getAll()
+            ]);
+            const allOrders = (ordersRes.data as any[]) || [];
+            const recordsData = (recordsRes.data as any).data || recordsRes.data || [];
+            const nextAlerts: Array<{ title: string; content: string; variant: string; action?: string }> = [];
+
+            if (hasAnyRole(currentUser, Role.PMANAGER, Role.ADMIN)) {
+                allOrders
+                    .filter(order => ['PENDING'].includes(order.status) || (order.items || []).every((item: any) => !(item.productionProcess || []).length))
+                    .slice(0, 5)
+                    .forEach(order => nextAlerts.push({
+                        title: '待设置生产工艺',
+                        content: `订单 ${order.orderNumber} 需要生产部长设置生产工艺`,
+                        variant: 'warning',
+                        action: '/EZERP/PM'
+                    }));
+            }
+
+            if (hasAnyRole(currentUser, Role.CUTTING, Role.MACHINING, Role.MKT, Role.PLATING, Role.ADMIN)) {
+                allOrders
+                    .filter(order => ['PROCESSING', 'SHIPPED'].includes(order.status))
+                    .filter(order => (order.items || []).some((item: any) => (item.productionProcess || []).some((step: any) => {
+                        if (hasAnyRole(currentUser, Role.CUTTING)) return step.type === 'CUTTING' && !step.cuttingInfo?.ingotNumber;
+                        if (hasAnyRole(currentUser, Role.MACHINING)) return ['MACHINING', 'SECONDARY_MACHINING', 'WIRE_THREAD_INSERT'].includes(step.type);
+                        if (hasAnyRole(currentUser, Role.MKT, Role.PLATING)) return step.type === 'SURFACE';
+                        return true;
+                    })))
+                    .slice(0, 5)
+                    .forEach(order => nextAlerts.push({
+                        title: '待完善生产工艺信息',
+                        content: `订单 ${order.orderNumber} 有工序信息需要补充`,
+                        variant: 'info',
+                        action: '/EZERP/PM'
+                    }));
+            }
+
+            if (hasAnyRole(currentUser, Role.FINANCE, Role.ADMIN)) {
+                recordsData
+                    .filter((record: any) => record.type === 'in' && !record.financeConfirmed)
+                    .slice(0, 5)
+                    .forEach((record: any) => nextAlerts.push({
+                        title: '待财务审核',
+                        content: `入库申请 ${record._id} 需要财务确认`,
+                        variant: 'primary',
+                        action: '/EZERP/Inventory'
+                    }));
+            }
+
+            if (hasAnyRole(currentUser, Role.QC, Role.ADMIN)) {
+                recordsData
+                    .filter((record: any) => record.type === 'in' && (!record.SizeQChecked || !record.AppearanceQChecked))
+                    .slice(0, 5)
+                    .forEach((record: any) => nextAlerts.push({
+                        title: '待质检',
+                        content: `入库申请 ${record._id} 需要质检`,
+                        variant: 'secondary',
+                        action: '/EZERP/Inventory'
+                    }));
+            }
+
+            if (hasAnyRole(currentUser, Role.ADMIN)) {
+                const now = new Date();
+                allOrders
+                    .filter(order => !['COMPLETED', 'CANCELLED'].includes(order.status) && order.dueDate && new Date(order.dueDate) < now)
+                    .slice(0, 5)
+                    .forEach(order => nextAlerts.push({
+                        title: '超时订单',
+                        content: `订单 ${order.orderNumber} 已超过截止日期`,
+                        variant: 'danger',
+                        action: '/EZERP/PM'
+                    }));
+                allOrders
+                    .filter(order => (order.items || []).some((item: any) => (item.customerFeedback || []).some((feedback: any) => feedback.status !== '已处理')))
+                    .slice(0, 5)
+                    .forEach(order => nextAlerts.push({
+                        title: '客户反馈',
+                        content: `订单 ${order.orderNumber} 有未处理客户反馈`,
+                        variant: 'danger',
+                        action: '/EZERP/PM'
+                    }));
+            }
+
+            setAlerts(nextAlerts);
+        } catch (err) {
+            console.error('Failed to fetch role alerts:', err);
+        }
+    };
 
     useEffect(() => {
         if (tasks.length > 0) {
@@ -696,6 +792,36 @@ export default function Overview() {
 
                         <Card className="mt-4">
                             <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5>提醒</h5>
+                                <Button variant="outline-secondary" size="sm" onClick={fetchRoleAlerts}>
+                                    刷新
+                                </Button>
+                            </Card.Header>
+                            <Card.Body>
+                                {alerts.length === 0 ? (
+                                    <div className="text-muted">当前没有待处理提醒。</div>
+                                ) : (
+                                    <ListGroup>
+                                        {alerts.map((alert, index) => (
+                                            <ListGroup.Item key={index} className="d-flex justify-content-between align-items-center">
+                                                <div>
+                                                    <Badge bg={alert.variant} className="me-2">{alert.title}</Badge>
+                                                    {alert.content}
+                                                </div>
+                                                {alert.action && (
+                                                    <Button size="sm" variant="outline-primary" onClick={() => navigate(alert.action!)}>
+                                                        查看
+                                                    </Button>
+                                                )}
+                                            </ListGroup.Item>
+                                        ))}
+                                    </ListGroup>
+                                )}
+                            </Card.Body>
+                        </Card>
+
+                        <Card className="mt-4">
+                            <Card.Header className="d-flex justify-content-between align-items-center">
                                 <h5>订单进度变化</h5>
                                 <Button variant="outline-secondary" size="sm" onClick={fetchProductionOverview}>
                                     刷新
@@ -864,7 +990,7 @@ export default function Overview() {
                             <tbody>
                                 {selectedInboundBucket.records.map(record => (
                                     <tr key={`${record.recordId}-${record.designNumber}-${record.itemName}`}>
-                                        <td>{new Date(record.inventoryDate).toLocaleDateString()}</td>
+                                        <td>{new Date(record.createdAt).toLocaleDateString()}</td>
                                         <td>{record.designNumber || '-'}</td>
                                         <td>{normalizeVersion(record.version)}</td>
                                         <td>{record.itemName}</td>

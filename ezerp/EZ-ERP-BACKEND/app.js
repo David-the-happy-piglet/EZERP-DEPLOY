@@ -8,6 +8,7 @@ import MongoStore from 'connect-mongo';
 import authRoutes from './EZ-ERP/routes/authRoutes.js';
 import orderRoutes from './EZ-ERP/Orders/routes.js';
 import customerRoutes from './EZ-ERP/Customers/routes.js';
+import supplierRoutes from './EZ-ERP/Suppliers/routes.js';
 import messageRoutes from './EZ-ERP/Messages/routes.js';
 import taskRoutes from './EZ-ERP/Tasks/routes.js';
 import userRoutes from './EZ-ERP/Users/routes.js';
@@ -93,16 +94,19 @@ const startServer = async () => {
         app.use(logMiddleware);
 
         // ✅ 6. Debug middleware
-        app.use((req, res, next) => {
-            console.log('Session ID:', req.sessionID);
-            console.log('Session data:', req.session);
-            next();
-        });
+        if (process.env.DEBUG === 'true') {
+            app.use((req, res, next) => {
+                console.log('Session ID:', req.sessionID);
+                console.log('Session data:', req.session);
+                next();
+            });
+        }
 
         // ✅ 7. Mount routes
         app.use('/api/auth', authRoutes);
         app.use('/api/orders', orderRoutes);
         app.use('/api/customers', customerRoutes);
+        app.use('/api/suppliers', supplierRoutes);
         app.use('/api/messages', messageRoutes);
         app.use('/api/tasks', taskRoutes);
         app.use('/api/users', userRoutes);

@@ -37,6 +37,15 @@ router.get('/', async (req, res) => {
     }
 });
 
+router.get('/lookup', async (req, res) => {
+    try {
+        const items = await itemDAO.getItemLookup();
+        res.status(200).json(items);
+    } catch (error) {
+        res.status(500).json({ message: 'Error fetching item lookup', error: error.message });
+    }
+});
+
 router.get('/:id', async (req, res) => {
     try {
         const item = await itemDAO.getItemById(req.params.id);

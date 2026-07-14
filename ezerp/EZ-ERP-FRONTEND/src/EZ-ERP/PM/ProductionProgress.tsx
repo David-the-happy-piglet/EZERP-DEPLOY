@@ -246,7 +246,7 @@ export default function ProductionProgress() {
                                                 {idx === 0 && (
                                                     <>
                                                         <td rowSpan={designItems.length}>{record.byUser}</td>
-                                                        <td rowSpan={designItems.length}>{new Date(record.inventoryDate || record.createdAt).toLocaleDateString()}</td>
+                                                        <td rowSpan={designItems.length}>{new Date(record.createdAt).toLocaleDateString()}</td>
                                                         <td rowSpan={designItems.length}>
                                                             <Badge bg={record.type === 'in' ? 'success' : 'warning'}>
                                                                 {record.type === 'in' ? '入库' : '出库'}

@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { ListGroup } from "react-bootstrap";
 import { MdManageAccounts } from "react-icons/md";
 import { MdGroups } from "react-icons/md";
-import { FaHandshake } from "react-icons/fa";
+import { FaHandshake, FaTruck } from "react-icons/fa";
 import { FaWarehouse, FaBoxOpen } from "react-icons/fa";
 import { MdDashboard } from "react-icons/md";
 import { FaChartGantt } from "react-icons/fa6";
@@ -17,6 +17,7 @@ export default function MainPageNav() {
         { label: "订单", path: "/EZERP/Orders", icon: FaWarehouse },
         { label: "库存", path: "/EZERP/Inventory", icon: MdInventory },
         { label: "客户", path: "/EZERP/Customers", icon: FaHandshake },
+        { label: "供应商", path: "/EZERP/Suppliers", icon: FaTruck },
         { label: "产品", path: "/EZERP/Product", icon: FaBoxOpen }, // Reusing FaWarehouse or maybe MdInventory? Let's use FaWarehouse for Product and maybe something else for Orders if needed, but user didn't specify icon change. I'll reuse FaWarehouse or find a better one. FaWarehouse is used for Orders currently.
         { label: "账户", path: "/EZERP/Account", icon: MdManageAccounts },
         { label: "人员", path: "/EZERP/HR", icon: MdGroups }

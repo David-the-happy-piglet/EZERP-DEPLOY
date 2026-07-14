@@ -2,13 +2,13 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import WelcomeBadge from "./WelcomeBadge";
 import Account from "./Account";
 import Customer from "./Customer";
+import SupplierManagement from "./Supplier";
 import Orders from "./Orders";
 import Overview from "./Overview";
 import MainPageNav from "./MainPageNav";
 import ProtectedRoute from "./Login/ProtectedRoute";
 import HumanResource from "./HumanResource";
 import ProjectManagement from "./PM";
-import Tasks from "./PM/Tasks";
 import ProductionProgress from "./PM/ProductionProgress";
 import Inventory from "./Inventory";
 import './style.css';
@@ -37,9 +37,9 @@ export default function EZ_ERP() {
                         <Route path="Orders/:orderNumber/edit" element={<ProtectedRoute><OrderEdit /></ProtectedRoute>} />
                         <Route path="Orders/new" element={<ProtectedRoute><OrderCreate /></ProtectedRoute>} />
                         <Route path="PM" element={<ProtectedRoute><ProjectManagement /></ProtectedRoute>} />
-                        <Route path="PM/:orderNumber/Tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
                         <Route path="PM/:orderNumber/Production" element={<ProtectedRoute><ProductionProgress /></ProtectedRoute>} />
                         <Route path="Customers/*" element={<ProtectedRoute><Customer /></ProtectedRoute>} />
+                        <Route path="Suppliers/*" element={<ProtectedRoute><SupplierManagement /></ProtectedRoute>} />
                         <Route path="Product" element={<ProtectedRoute><ProductManagement /></ProtectedRoute>} />
                         <Route path="Account/*" element={<ProtectedRoute><Account /></ProtectedRoute>} />
                         <Route path="HR/*" element={<ProtectedRoute><HumanResource /></ProtectedRoute>} />

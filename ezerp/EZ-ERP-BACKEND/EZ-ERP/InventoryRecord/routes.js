@@ -9,7 +9,6 @@ import { saveFile } from '../utils/fileStorage.js';
 import { verifyRole } from '../middleware/roleVerify.js';
 import { UserRole } from '../Users/schema.js';
 import { getOverviewProductionAnalytics, getOrderProductionProgress } from '../utils/productionAnalytics.js';
-import { batchImportInventoryRecords, buildInventoryImportTemplateBuffer } from '../utils/inventoryBatchImport.js';
 import { normalizeProductVersion, versionQuery } from '../utils/productVersion.js';
 
 const router = express.Router();
@@ -24,7 +23,7 @@ const upload = multer({
 // Create a new inventory record
 router.post('/', async (req, res) => {
     try {
-        const { items, type, byUser, description, orderId, inventoryDate } = req.body;
+        const { items, type, byUser, description, orderId, producer, producerType } = req.body;
         
         // Validate required fields
         if (!items || !Array.isArray(items) || items.length === 0 || !type || !byUser) {
@@ -58,19 +57,23 @@ router.post('/', async (req, res) => {
             });
         }
 
-        const record = await inventoryRecordDAO.createInventoryRecord({
-            items,
+        const records = await Promise.all(items.map(item => inventoryRecordDAO.createInventoryRecord({
+            items: [item],
             type,
             byUser,
             description,
             orderId,
-            inventoryDate
-        });
+            producer,
+            producerType
+        })));
 
         res.status(201).json({
             success: true,
-            message: 'Inventory record created successfully',
-            data: record
+            message: records.length === 1
+                ? 'Inventory record created successfully'
+                : `${records.length} inventory records created successfully`,
+            data: records.length === 1 ? records[0] : records,
+            records
         });
     } catch (error) {
         res.status(500).json({
@@ -99,13 +102,13 @@ router.get('/', async (req, res) => {
 // Get inventory records with pagination
 router.get('/paginated', async (req, res) => {
     try {
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit) || 10;
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
         const filters = {};
 
         // Add filters if provided
-        if (req.query.itemId) filters.itemId = req.query.itemId;
-        if (req.query.type) filters.type = req.query.type;
+        if (req.query.itemId) filters['items.itemId'] = req.query.itemId;
+        if (req.query.type && ['in', 'out'].includes(req.query.type)) filters.type = req.query.type;
         if (req.query.byUser) filters.byUser = req.query.byUser;
 
         const result = await inventoryRecordDAO.getInventoryRecordsPaginated(page, limit, filters);
@@ -153,41 +156,6 @@ router.get('/production/:orderNumber', async (req, res) => {
         res.json({
             success: true,
             data
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
-    }
-});
-
-router.get('/batch-import/template', (req, res) => {
-    try {
-        const buffer = buildInventoryImportTemplateBuffer();
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename="inventory-import-template.xlsx"');
-        res.send(buffer);
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
-    }
-});
-
-router.post('/batch-import', upload.single('file'), async (req, res) => {
-    try {
-        if (!req.file) {
-            return res.status(400).json({
-                success: false,
-                message: 'No file uploaded'
-            });
-        }
-        const results = await batchImportInventoryRecords(req.file.buffer, req.body.byUser);
-        res.status(200).json({
-            success: true,
-            data: results
         });
     } catch (error) {
         res.status(500).json({
@@ -554,6 +522,35 @@ router.patch('/:id/sign', async (req, res) => {
     }
 });
 
+router.patch('/:id/finance-confirm', verifyRole([UserRole.FINANCE, UserRole.ADMIN]), async (req, res) => {
+    try {
+        const { financeConfirmedBy } = req.body;
+        if (!financeConfirmedBy) {
+            return res.status(400).json({
+                success: false,
+                message: 'Finance confirmer is required'
+            });
+        }
+        const record = await inventoryRecordDAO.financeConfirmInventoryRecord(req.params.id, financeConfirmedBy);
+        if (!record) {
+            return res.status(404).json({
+                success: false,
+                message: 'Inventory record not found'
+            });
+        }
+        res.json({
+            success: true,
+            message: 'Inventory record finance confirmed successfully',
+            data: record
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
 // Size QC check inventory record
 router.patch('/:id/qc-check', verifyRole([UserRole.QC, UserRole.ADMIN]), async (req, res) => {
     try {
@@ -667,7 +664,6 @@ async function autoStockInRejectedItems(record, rejectedItems, qcUser, qcStep) {
             type: 'in',
             byUser: qcUser,
             description: `${qcStep}不良品自动入库；来源记录: ${record._id}${rejectedItem.reason ? `；原因: ${rejectedItem.reason}` : ''}`,
-            inventoryDate: record.inventoryDate || new Date(),
             signed: true,
             signedBy: qcUser,
             SizeQChecked: true,

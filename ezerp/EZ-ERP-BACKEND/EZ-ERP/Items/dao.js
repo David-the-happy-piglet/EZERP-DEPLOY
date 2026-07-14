@@ -36,7 +36,8 @@ class ItemDAO {
             size: item.size,
             standard: item.standard,
             description: item.description || `由产品 [${item.designNumber}] 自动创建机加工半成品`,
-            folderPath: item.folderPath
+            folderPath: item.folderPath,
+            orderNumber: item.orderNumber || itemData.orderNumber || ''
         });
 
         return await semiProduct.save();
@@ -44,13 +45,15 @@ class ItemDAO {
 
     async createItem(itemData) {
         try {
-            const folderPath = ensureItemFolder(itemData.designNumber);
+            const folderPath = itemData.designNumber ? ensureItemFolder(itemData.designNumber) : undefined;
             const version = normalizeProductVersion(itemData.version);
             const item = new Item({ 
                 _id: itemData._id || uuidv4(), 
                 ...itemData,
+                material: itemData.material || itemData.standard || '',
                 version,
-                folderPath: folderPath || itemData.folderPath
+                orderNumber: itemData.orderNumber || '',
+                folderPath: itemData.folderPath || folderPath
             });
             const savedItem = await item.save();
             await this.createMachiningSemiProductIfNeeded(savedItem, itemData);
@@ -67,6 +70,18 @@ class ItemDAO {
             throw new Error(`Error fetching items: ${error.message}`);
         }
     }
+
+    async getItemLookup() {
+        try {
+            return await Item.find({})
+                .select('_id name type quantity designNumber version')
+                .sort({ designNumber: 1, version: 1 })
+                .lean();
+        } catch (error) {
+            throw new Error(`Error fetching item lookup: ${error.message}`);
+        }
+    }
+
     async getItemById(id) {
         try {
             return await Item.findById(id);

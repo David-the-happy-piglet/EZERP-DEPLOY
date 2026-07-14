@@ -67,7 +67,8 @@ export default function AddItemStatusModal({ show, onClose, onSuccess, existingI
                 standard: selectedBaseItem.standard,
                 description: newDescription,
                 quantity: 0, // New status item starts with 0 inventory
-                folderPath: selectedBaseItem.folderPath // Copy folder path/image
+                folderPath: selectedBaseItem.folderPath, // Copy folder path/image
+                orderNumber: selectedBaseItem.orderNumber || ''
             };
 
             const response = await itemService.create(payload);

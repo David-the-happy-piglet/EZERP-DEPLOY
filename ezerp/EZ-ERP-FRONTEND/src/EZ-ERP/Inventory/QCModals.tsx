@@ -19,6 +19,11 @@ export interface InventoryRecord {
     AppearanceQCheckedAt?: string;
     signed: boolean;
     signedBy?: string;
+    financeConfirmed?: boolean;
+    financeConfirmedBy?: string;
+    financeConfirmedAt?: string;
+    producer?: string;
+    producerType?: 'employee' | 'supplier' | '';
     description?: string;
     SizeQCDescription?: string;
     AppearanceQCDescription?: string;
@@ -34,7 +39,6 @@ export interface InventoryRecord {
     }>;
     orderId?: string;
     filePath?: string;
-    inventoryDate?: string;
     createdAt: string;
 }
 

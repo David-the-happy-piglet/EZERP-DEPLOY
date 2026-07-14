@@ -38,8 +38,11 @@ export default function ProductManagement() {
         type: 'PRODUCT' as Item['type'],
         designNumber: '',
         version: 'V1',
+        orderNumber: '',
         size: '',
+        material: '',
         standard: '',
+        weight: 0,
         description: '',
         quantity: 0, // Default to 0 for new items
         createMachiningSemiProduct: true
@@ -78,6 +81,8 @@ export default function ProductManagement() {
             filtered = filtered.filter(item =>
                 item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 item._id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                (item.designNumber || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+                (item.orderNumber || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.description && item.description.toLowerCase().includes(searchTerm.toLowerCase()))
                 || normalizeVersion(item.version).toLowerCase().includes(searchTerm.toLowerCase())
             );
@@ -164,8 +169,11 @@ export default function ProductManagement() {
             type: 'PRODUCT',
             designNumber: '',
             version: 'V1',
+            orderNumber: '',
             size: '',
+            material: '',
             standard: '',
+            weight: 0,
             description: '',
             quantity: 0, // Default to 0 for new items
             createMachiningSemiProduct: true
@@ -180,8 +188,11 @@ export default function ProductManagement() {
             type: item.type,
             designNumber: item.designNumber || '',
             version: normalizeVersion(item.version),
+            orderNumber: item.orderNumber || '',
             size: item.size || '',
+            material: item.material || item.standard || '',
             standard: item.standard || '',
+            weight: item.weight || 0,
             description: item.description || '',
             quantity: item.quantity,
             createMachiningSemiProduct: true
@@ -217,8 +228,13 @@ export default function ProductManagement() {
             alert('请填写名称和类型');
             return;
         }
-        if (formData.type !== 'MATERIAL' && !formData.designNumber) {
-            alert('非原料物品必须填写图号');
+        if (formData.type === 'MATERIAL') {
+            if (!formData.size || !formData.material || !formData.weight) {
+                alert('原料必须填写锭子号/名称、材质、尺寸和重量');
+                return;
+            }
+        } else if (!formData.designNumber || !formData.orderNumber) {
+            alert('非原料物品必须填写图号和订单号');
             return;
         }
 
@@ -230,10 +246,13 @@ export default function ProductManagement() {
                 const response = await itemService.update(editingItem._id, {
                     name: formData.name,
                     type: formData.type,
-                    designNumber: formData.designNumber,
+                    designNumber: formData.type === 'MATERIAL' ? undefined : formData.designNumber,
                     version: normalizeVersion(formData.version),
+                    orderNumber: formData.type === 'MATERIAL' ? '' : formData.orderNumber,
                     size: formData.size,
+                    material: formData.material,
                     standard: formData.standard,
+                    weight: formData.type === 'MATERIAL' ? Number(formData.weight) : undefined,
                     description: formData.description
                     // Note: quantity is not updated here to prevent bypassing inventory records
                 });
@@ -243,11 +262,14 @@ export default function ProductManagement() {
                 const response = await itemService.create({
                     name: formData.name,
                     type: formData.type,
-                    designNumber: formData.designNumber,
+                    designNumber: formData.type === 'MATERIAL' ? undefined : formData.designNumber,
                     version: normalizeVersion(formData.version),
+                    orderNumber: formData.type === 'MATERIAL' ? '' : formData.orderNumber,
                     quantity: 0, // Always 0 for new items
                     size: formData.size,
+                    material: formData.material,
                     standard: formData.standard,
+                    weight: formData.type === 'MATERIAL' ? Number(formData.weight) : undefined,
                     description: formData.description,
                     createMachiningSemiProduct: formData.createMachiningSemiProduct
                 });
@@ -371,13 +393,14 @@ export default function ProductManagement() {
                                     <th onClick={() => handleSort('name')} style={{ cursor: 'pointer' }}>
                                         名称{getSortIcon('name')}
                                     </th>
+                                    <th>订单号</th>
                                     <th onClick={() => handleSort('type')} style={{ cursor: 'pointer' }}>
                                         类型{getSortIcon('type')}
                                     </th>
                                     <th onClick={() => handleSort('quantity')} style={{ cursor: 'pointer' }}>
                                         库存{getSortIcon('quantity')}
                                     </th>
-                                    <th>规格/标准</th>
+                                    <th>尺寸/材质</th>
                                     <th>备注</th>
                                     <th>图纸</th>
                                     {canManageItems && <th>操作</th>}
@@ -386,16 +409,18 @@ export default function ProductManagement() {
                             <tbody>
                                 {paginatedItems.map(item => (
                                     <tr key={item._id}>
-                                        <td>{item.designNumber || '-'}</td>
-                                        <td>{normalizeVersion(item.version)}</td>
+                                        <td>{item.type === 'MATERIAL' ? '-' : (item.designNumber || '-')}</td>
+                                        <td>{item.type === 'MATERIAL' ? '-' : normalizeVersion(item.version)}</td>
                                         <td>
                                             <div><strong>{item.name}</strong></div>
                                         </td>
+                                        <td>{item.type === 'MATERIAL' ? '-' : (item.orderNumber || '-')}</td>
                                         <td>{getTypeBadge(item.type)}</td>
                                         <td>{getQuantityBadge(item.quantity)}</td>
                                         <td>
-                                            {item.size && <div>📏 {item.size}</div>}
-                                            {item.standard && <div>🏷️ {item.standard}</div>}
+                                            {item.size && <div>尺寸: {item.size}</div>}
+                                            {(item.material || item.standard) && <div>材质: {item.material || item.standard}</div>}
+                                            {item.type === 'MATERIAL' && item.weight !== undefined && <div>重量: {item.weight}</div>}
                                         </td>
                                         <td className="text-muted small" style={{ maxWidth: '250px' }}>
                                             {item.description || '-'}
@@ -438,7 +463,7 @@ export default function ProductManagement() {
                                 ))}
                                 {filteredItems.length === 0 && (
                                     <tr>
-                                        <td colSpan={canManageItems ? 9 : 8} className="text-center">暂无数据</td>
+                                        <td colSpan={canManageItems ? 10 : 9} className="text-center">暂无数据</td>
                                     </tr>
                                 )}
                             </tbody>
@@ -480,31 +505,35 @@ export default function ProductManagement() {
                 <Modal.Body>
                     <Form>
                         <Row>
+                            {formData.type !== 'MATERIAL' && (
+                                <>
+                                    <Col md={6}>
+                                        <Form.Group className="mb-3">
+                                            <Form.Label>图号 *</Form.Label>
+                                            <Form.Control
+                                                type="text"
+                                                value={formData.designNumber}
+                                                onChange={(e) => setFormData({ ...formData, designNumber: e.target.value })}
+                                                placeholder="输入图号"
+                                                required
+                                            />
+                                        </Form.Group>
+                                    </Col>
+                                    <Col md={6}>
+                                        <Form.Group className="mb-3">
+                                            <Form.Label>版本</Form.Label>
+                                            <Form.Control
+                                                type="text"
+                                                value={normalizeVersion(formData.version)}
+                                                onChange={(e) => setFormData({ ...formData, version: normalizeVersion(e.target.value) })}
+                                            />
+                                        </Form.Group>
+                                    </Col>
+                                </>
+                            )}
                             <Col md={6}>
                                 <Form.Group className="mb-3">
-                                    <Form.Label>图号 {formData.type !== 'MATERIAL' ? '*' : ''}</Form.Label>
-                                    <Form.Control
-                                        type="text"
-                                        value={formData.designNumber}
-                                        onChange={(e) => setFormData({ ...formData, designNumber: e.target.value })}
-                                        placeholder="输入图号"
-                                        required={formData.type !== 'MATERIAL'}
-                                    />
-                                </Form.Group>
-                            </Col>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>版本</Form.Label>
-                                    <Form.Control
-                                        type="text"
-                                        value={normalizeVersion(formData.version)}
-                                        onChange={(e) => setFormData({ ...formData, version: normalizeVersion(e.target.value) })}
-                                    />
-                                </Form.Group>
-                            </Col>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>名称 *</Form.Label>
+                                    <Form.Label>{formData.type === 'MATERIAL' ? '锭子号/名称 *' : '名称 *'}</Form.Label>
                                     <Form.Control
                                         type="text"
                                         value={formData.name}
@@ -512,6 +541,19 @@ export default function ProductManagement() {
                                     />
                                 </Form.Group>
                             </Col>
+                            {formData.type !== 'MATERIAL' && (
+                                <Col md={6}>
+                                    <Form.Group className="mb-3">
+                                        <Form.Label>订单号 *</Form.Label>
+                                        <Form.Control
+                                            type="text"
+                                            value={formData.orderNumber}
+                                            onChange={(e) => setFormData({ ...formData, orderNumber: e.target.value })}
+                                            placeholder="输入订单号"
+                                        />
+                                    </Form.Group>
+                                </Col>
+                            )}
                         </Row>
                         <Row>
                             <Col md={6}>
@@ -533,7 +575,7 @@ export default function ProductManagement() {
                             </Col>
                             <Col md={6}>
                                 <Form.Group className="mb-3">
-                                    <Form.Label>尺寸</Form.Label>
+                                    <Form.Label>尺寸 {formData.type === 'MATERIAL' ? '*' : ''}</Form.Label>
                                     <Form.Control
                                         type="text"
                                         value={formData.size}
@@ -543,16 +585,33 @@ export default function ProductManagement() {
                             </Col>
                         </Row>
                         <Row>
-                            <Col md={12}>
+                            <Col md={formData.type === 'MATERIAL' ? 6 : 12}>
                                 <Form.Group className="mb-3">
-                                    <Form.Label>标准</Form.Label>
+                                    <Form.Label>{formData.type === 'MATERIAL' ? '材质 *' : '材质/标准'}</Form.Label>
                                     <Form.Control
                                         type="text"
-                                        value={formData.standard}
-                                        onChange={(e) => setFormData({ ...formData, standard: e.target.value })}
+                                        value={formData.type === 'MATERIAL' ? formData.material : formData.standard}
+                                        onChange={(e) => setFormData(
+                                            formData.type === 'MATERIAL'
+                                                ? { ...formData, material: e.target.value, standard: e.target.value }
+                                                : { ...formData, standard: e.target.value }
+                                        )}
                                     />
                                 </Form.Group>
                             </Col>
+                            {formData.type === 'MATERIAL' && (
+                                <Col md={6}>
+                                    <Form.Group className="mb-3">
+                                        <Form.Label>重量 *</Form.Label>
+                                        <Form.Control
+                                            type="number"
+                                            min="0"
+                                            value={formData.weight}
+                                            onChange={(e) => setFormData({ ...formData, weight: Number(e.target.value) })}
+                                        />
+                                    </Form.Group>
+                                </Col>
+                            )}
                         </Row>
                         <Form.Group className="mb-3">
                             <Form.Label>描述</Form.Label>

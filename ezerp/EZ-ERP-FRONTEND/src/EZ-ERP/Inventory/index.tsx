@@ -120,7 +120,7 @@ export default function Inventory() {
                                         <span className="fs-1 text-info">📋</span>
                                     </div>
                                     <h5 className="card-title">查看记录</h5>
-                                    <p className="card-text text-muted">查看出入库记录</p>
+                                    <p className="card-text text-muted">查看出入库/质检/审核记录</p>
                                     <Button 
                                         variant="info" 
                                         onClick={() => handleViewChange('records')}

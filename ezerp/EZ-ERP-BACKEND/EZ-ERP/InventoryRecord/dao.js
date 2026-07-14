@@ -8,7 +8,6 @@ class InventoryRecordDAO {
             const record = new InventoryRecord({
                 ...recordData,
                 _id: recordData._id || `INV-${uuidv4().substring(0, 8)}`,
-                inventoryDate: recordData.inventoryDate || recordData.createdAt || new Date(),
                 createdAt: recordData.createdAt || new Date()
             });
             return await record.save();
@@ -20,7 +19,9 @@ class InventoryRecordDAO {
     // Get all inventory records
     async getAllInventoryRecords() {
         try {
-            return await InventoryRecord.find({}).sort({ inventoryDate: -1, createdAt: -1 });
+            return await InventoryRecord.find({})
+                .sort({ createdAt: -1 })
+                .lean();
         } catch (error) {
             throw new Error(`Error fetching inventory records: ${error.message}`);
         }
@@ -78,11 +79,11 @@ class InventoryRecordDAO {
     async getInventoryRecordsByDateRange(startDate, endDate) {
         try {
             return await InventoryRecord.find({
-                inventoryDate: {
+                createdAt: {
                     $gte: new Date(startDate),
                     $lte: new Date(endDate)
                 }
-            }).sort({ inventoryDate: -1, createdAt: -1 });
+            }).sort({ createdAt: -1 });
         } catch (error) {
             throw new Error(`Error fetching inventory records by date range: ${error.message}`);
         }
@@ -174,6 +175,18 @@ class InventoryRecordDAO {
         }
     }
 
+    async financeConfirmInventoryRecord(id, financeConfirmedBy) {
+        try {
+            return await InventoryRecord.findByIdAndUpdate(
+                id,
+                { financeConfirmed: true, financeConfirmedBy, financeConfirmedAt: new Date() },
+                { new: true }
+            );
+        } catch (error) {
+            throw new Error(`Error finance confirming inventory record: ${error.message}`);
+        }
+    }
+
     // Size QC check inventory record
     async sizeQCCheckInventoryRecord(id, { qcUser, items, rejectedItems, filePath, QCDescription }) {
         try {
@@ -253,7 +266,6 @@ class InventoryRecordDAO {
             const records = recordsData.map(data => ({
                 ...data,
                 _id: data._id || `INV-${uuidv4().substring(0, 8)}`,
-                inventoryDate: data.inventoryDate || data.createdAt || new Date(),
                 createdAt: data.createdAt || new Date()
             }));
             return await InventoryRecord.insertMany(records);
@@ -267,13 +279,16 @@ class InventoryRecordDAO {
     async getInventoryRecordsPaginated(page = 1, limit = 10, filters = {}) {
         try {
             const skip = (page - 1) * limit;
-            const query = InventoryRecord.find(filters)
-                .sort({ inventoryDate: -1, createdAt: -1 })
-                .skip(skip)
-                .limit(limit);
-
-            const records = await query.exec();
-            const total = await InventoryRecord.countDocuments(filters);
+            const [records, total] = await Promise.all([
+                InventoryRecord.find(filters)
+                    .select('-__v')
+                    .sort({ createdAt: -1 })
+                    .skip(skip)
+                    .limit(limit)
+                    .lean()
+                    .exec(),
+                InventoryRecord.countDocuments(filters)
+            ]);
 
             return {
                 records,

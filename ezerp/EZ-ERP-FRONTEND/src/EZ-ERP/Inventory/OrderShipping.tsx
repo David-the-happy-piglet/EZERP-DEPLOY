@@ -149,19 +149,16 @@ export default function OrderShipping({ onBack }: OrderShippingProps) {
             setLoading(true);
             setError(null);
 
-            // Create inventory record
-            const recordData = {
-                items: itemsToShip.map(it => ({
+            await Promise.all(itemsToShip.map(it => inventoryRecordService.create({
+                items: [{
                     itemId: it.itemId,
                     quantity: it.currentShipping
-                })),
+                }],
                 type: 'out' as const,
                 byUser: currentUser.username,
                 description: description || `订单发货: ${selectedOrder?.orderNumber}`,
                 orderId: selectedOrderId
-            };
-
-            await inventoryRecordService.create(recordData);
+            })));
 
             // Create message notification
             const messageData = {
@@ -175,7 +172,7 @@ export default function OrderShipping({ onBack }: OrderShippingProps) {
 
             await messageService.create(messageData);
 
-            setSuccess(`订单 ${selectedOrder?.orderNumber} 的发货出库记录已创建，等待仓管确认后更新库存和订单发货状态`);
+            setSuccess(`订单 ${selectedOrder?.orderNumber} 的 ${itemsToShip.length} 条发货出库记录已创建，等待分别确认后更新库存和订单发货状态`);
             
             // Auto redirect after 2 seconds
             setTimeout(() => {
@@ -319,4 +316,3 @@ export default function OrderShipping({ onBack }: OrderShippingProps) {
         </Container>
     );
 }
-

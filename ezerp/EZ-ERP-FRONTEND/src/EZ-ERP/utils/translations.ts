@@ -3,7 +3,7 @@ export const getOrderStatusDisplay = (status: string) => {
         case 'BIDDING': return '投标中';
         case 'PENDING': return '待处理';
         case 'PROCESSING': return '处理中';
-        case 'SHIPPED': return '已发货';
+        case 'SHIPPED': return '生产中';
         case 'IN_PROGRESS': return '进行中';
         case 'CANCELLED': return '已取消';
         case 'COMPLETED': return '已完成';
@@ -40,4 +40,3 @@ export const getRoleDisplay = (role: string) => {
         default: return role;
     }
 };
-

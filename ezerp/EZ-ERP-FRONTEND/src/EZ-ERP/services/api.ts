@@ -16,7 +16,9 @@ const api = axios.create({
 // Add a request interceptor to include the auth token
 api.interceptors.request.use(
     (config) => {
-        console.log("Making request to:", config.url, "with data:", config.data);
+        if (import.meta.env.DEV) {
+            console.debug("Making request to:", config.url, "with data:", config.data);
+        }
         return config;
     },
     (error) => {
@@ -28,7 +30,9 @@ api.interceptors.request.use(
 // Add a response interceptor to handle errors
 api.interceptors.response.use(
     (response) => {
-        console.log("Response received:", response);
+        if (import.meta.env.DEV) {
+            console.debug("Response received:", response);
+        }
         return response;
     },
     (error) => {
@@ -143,6 +147,18 @@ export const orderService = {
     },
     getImageUrl: (id: string) => api.get(`/orders/image/${id}`),
     getFiles: (id: string) => api.get<{ name: string; path: string; size: number; mtime: string }[]>(`/orders/${id}/files`),
+    markCustomerAccepted: (id: string, itemId: string, accepted = true) =>
+        api.patch(`/orders/${id}/items/${itemId}/customer-accepted`, { accepted }),
+    addCustomerFeedback: (id: string, itemId: string, data: { content: string; createdBy?: string }) =>
+        api.post(`/orders/${id}/items/${itemId}/customer-feedback`, data),
+    updateCustomerFeedback: (id: string, itemId: string, feedbackId: string, data: { content?: string; status?: '处理中' | '已处理' }) =>
+        api.patch(`/orders/${id}/items/${itemId}/customer-feedback/${feedbackId}`, data),
+    setProductionProcess: (id: string, itemId: string, steps: any[], updatedBy?: string) =>
+        api.put(`/orders/${id}/items/${itemId}/production-process`, { steps, updatedBy }),
+    importProductionTemplate: (id: string, itemId: string, updatedBy?: string) =>
+        api.post(`/orders/${id}/items/${itemId}/production-process/template`, { updatedBy }),
+    updateProductionProcessStep: (id: string, itemId: string, stepId: string, data: any) =>
+        api.patch(`/orders/${id}/items/${itemId}/production-process/${stepId}`, data),
     batchImport: (file: File) => {
         const formData = new FormData();
         formData.append('file', file);
@@ -151,6 +167,34 @@ export const orderService = {
         });
     },
     delete: (id: string) => api.delete(`/orders/${id}`),
+};
+
+// Supplier Service
+export const supplierService = {
+    getAll: () => api.get('/suppliers'),
+    getById: (id: string) => api.get(`/suppliers/${id}`),
+    search: (query: string) => api.get(`/suppliers/search/${query}`),
+    create: (supplierData: {
+        companyName: string;
+        CompanyNickname: string;
+        name: string;
+        department?: string;
+        position?: string;
+        phone?: string;
+        address?: string;
+        notes?: string;
+    }) => api.post('/suppliers', supplierData),
+    update: (id: string, supplierData: {
+        companyName?: string;
+        CompanyNickname?: string;
+        name?: string;
+        department?: string;
+        position?: string;
+        phone?: string;
+        address?: string;
+        notes?: string;
+    }) => api.put(`/suppliers/${id}`, supplierData),
+    delete: (id: string) => api.delete(`/suppliers/${id}`),
 };
 
 // Customer Service
@@ -245,6 +289,7 @@ export const taskService = {
 // Item Service
 export const itemService = {
     getAll: () => api.get('/items'),
+    getLookup: () => api.get('/items/lookup'),
     getById: (id: string) => api.get(`/items/${id}`),
     getByOrderNumber: (orderNumber: string) => api.get(`/items/order/${orderNumber}`),
     create: (itemData: {
@@ -255,7 +300,9 @@ export const itemService = {
         version?: string;
         price?: number;
         size?: string;
+        material?: string;
         standard?: string;
+        weight?: number;
         description?: string;
         orderNumber?: string;
         createMachiningSemiProduct?: boolean;
@@ -268,8 +315,11 @@ export const itemService = {
         version?: string;
         price?: number;
         size?: string;
+        material?: string;
         standard?: string;
+        weight?: number;
         description?: string;
+        orderNumber?: string;
     }) => api.put(`/items/${id}`, itemData),
     updateQuantity: (id: string, quantity: number) => api.patch(`/items/${id}/quantity`, { quantity }),
     getFiles: (id: string) => api.get<{ name: string; path: string }[]>(`/items/${id}/files`),
@@ -287,6 +337,8 @@ export const itemService = {
 // Inventory Record Service
 export const inventoryRecordService = {
     getAll: () => api.get('/inventory-records'),
+    getPaginated: (page = 1, limit = 30, filters: { itemId?: string; type?: 'in' | 'out'; byUser?: string } = {}) =>
+        api.get('/inventory-records/paginated', { params: { page, limit, ...filters } }),
     getById: (id: string) => api.get(`/inventory-records/${id}`),
     getByItemId: (itemId: string) => api.get(`/inventory-records/item/${itemId}`),
     getByType: (type: 'in' | 'out') => api.get(`/inventory-records/type/${type}`),
@@ -301,7 +353,8 @@ export const inventoryRecordService = {
         byUser: string;
         description?: string;
         orderId?: string;
-        inventoryDate?: string;
+        producer?: string;
+        producerType?: 'employee' | 'supplier' | '';
     }) => api.post('/inventory-records', recordData),
     update: (id: string, recordData: {
         items?: Array<{ itemId: string; quantity: number }>;
@@ -310,9 +363,11 @@ export const inventoryRecordService = {
         orderId?: string;
         signed?: boolean;
         signedBy?: string;
-        inventoryDate?: string;
+        producer?: string;
+        producerType?: 'employee' | 'supplier' | '';
     }) => api.put(`/inventory-records/${id}`, recordData),
     sign: (id: string, signedBy: string) => api.patch(`/inventory-records/${id}/sign`, { signedBy }),
+    financeConfirm: (id: string, financeConfirmedBy: string) => api.patch(`/inventory-records/${id}/finance-confirm`, { financeConfirmedBy }),
     sizeQCCheck: (id: string, qcData: {
         qcUser: string;
         items: Array<{ itemId: string; quantity: number }>;
@@ -335,15 +390,6 @@ export const inventoryRecordService = {
     },
     getOverviewProduction: () => api.get('/inventory-records/overview/production'),
     getProductionProgress: (orderNumber: string) => api.get(`/inventory-records/production/${orderNumber}`),
-    batchImport: (file: File, byUser: string) => {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('byUser', byUser);
-        return api.post('/inventory-records/batch-import', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-        });
-    },
-    getBatchImportTemplateUrl: () => `${API_URL}/inventory-records/batch-import/template`,
     delete: (id: string) => api.delete(`/inventory-records/${id}`),
 };
 

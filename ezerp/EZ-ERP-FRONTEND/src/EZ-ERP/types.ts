@@ -19,6 +19,44 @@ export interface Customer {
     updatedAt?: string;
 }
 
+export interface Supplier {
+    _id: string;
+    companyName: string;
+    CompanyNickname: string;
+    name: string;
+    department?: string;
+    position?: string;
+    phone?: string;
+    address?: string;
+    notes?: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
+export type ProcessStepType = 'CUTTING' | 'MACHINING' | 'SURFACE' | 'SECONDARY_MACHINING' | 'WIRE_THREAD_INSERT';
+
+export interface CustomerFeedback {
+    _id: string;
+    content: string;
+    status: '处理中' | '已处理';
+    createdBy?: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
+export interface ProductionProcessStep {
+    _id: string;
+    type: ProcessStepType;
+    sequence: number;
+    cuttingInfo?: Record<string, any>;
+    machiningInfo?: Record<string, any>;
+    surfaceInfo?: Record<string, any>;
+    secondaryMachiningInfo?: Record<string, any>;
+    wireThreadInsertInfo?: Record<string, any>;
+    updatedBy?: string;
+    updatedAt?: string;
+}
+
 export interface Order {
     _id: string;
     orderNumber: string;
@@ -32,6 +70,10 @@ export interface Order {
         quantity: number;
         dispatchedQuantity?: number;
         price: number;
+        customerAccepted?: boolean;
+        customerAcceptedAt?: string;
+        customerFeedback?: CustomerFeedback[];
+        productionProcess?: ProductionProcessStep[];
     }>;
     totalAmount: number;
     status: 'BIDDING' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'COMPLETED' | 'SHIPPED';
@@ -56,8 +98,11 @@ export interface Item {
     designNumber?: string;
     version?: string;
     size?: string;
+    material?: string;
     standard?: string;
+    weight?: number;
     description?: string;
     folderPath?: string;
+    orderNumber?: string;
     createdAt?: string;
 }

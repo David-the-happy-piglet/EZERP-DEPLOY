@@ -67,9 +67,11 @@ async function getItemContext(designNumbers) {
     const itemById = new Map();
     const itemIdsByKey = new Map();
     const stockByType = {};
+    const stockByTypeByOrder = {};
 
     PRODUCT_TYPES.forEach(type => {
         stockByType[type] = new Map();
+        stockByTypeByOrder[type] = new Map();
     });
 
     items.forEach(item => {
@@ -81,11 +83,15 @@ async function getItemContext(designNumbers) {
             itemIdsByKey.get(key).push(String(raw._id));
         }
         if (PRODUCT_TYPES.includes(raw.type) && raw.designNumber) {
-            addToMap(stockByType[raw.type], key, Number(raw.quantity) || 0);
+            if (raw.orderNumber) {
+                addToMap(stockByTypeByOrder[raw.type], `${raw.orderNumber}::${key}`, Number(raw.quantity) || 0);
+            } else {
+                addToMap(stockByType[raw.type], key, Number(raw.quantity) || 0);
+            }
         }
     });
 
-    return { itemById, itemIdsByKey, stockByType };
+    return { itemById, itemIdsByKey, stockByType, stockByTypeByOrder };
 }
 
 async function hydrateRecordItems(records, itemById) {
@@ -160,7 +166,7 @@ function initOrderProgress(orders, itemIdsByKey = new Map()) {
     return progressByOrderId;
 }
 
-function allocateStockToOrders(orders, stockByType, itemIdsByKey) {
+function allocateStockToOrders(orders, stockByType, itemIdsByKey, stockByTypeByOrder = {}) {
     const progressByOrderId = initOrderProgress(orders, itemIdsByKey);
     const typeToField = {
         PRODUCT: 'productQuantity',
@@ -171,6 +177,7 @@ function allocateStockToOrders(orders, stockByType, itemIdsByKey) {
 
     for (const type of ['PRODUCT', 'CUTTING_SEMI_PRODUCT', 'SEMI_PRODUCT', 'DEFECTIVE_PRODUCT']) {
         const availableByDesign = new Map(stockByType[type] || []);
+        const availableByOrderDesign = new Map(stockByTypeByOrder[type] || []);
         const field = typeToField[type];
 
         orders.forEach(order => {
@@ -178,9 +185,6 @@ function allocateStockToOrders(orders, stockByType, itemIdsByKey) {
             (order.items || []).forEach(orderItem => {
                 const designNumber = orderItem.designNumber || 'Unknown';
                 const key = productKey(designNumber, orderItem.version);
-                const available = availableByDesign.get(key) || 0;
-                if (available <= 0) return;
-
                 const itemEntry = orderEntry.items.get(key);
                 if (!itemEntry) return;
 
@@ -189,7 +193,20 @@ function allocateStockToOrders(orders, stockByType, itemIdsByKey) {
                 const remainingForFinished = Math.max(0, target - shipped);
                 const remainingForWip = Math.max(0, target - shipped - itemEntry.productQuantity);
                 const need = type === 'PRODUCT' ? remainingForFinished : remainingForWip;
-                const allocated = Math.min(available, need);
+                if (need <= 0) return;
+
+                const orderKey = `${order.orderNumber}::${key}`;
+                const orderAvailable = availableByOrderDesign.get(orderKey) || 0;
+                const orderAllocated = Math.min(orderAvailable, need);
+                if (orderAllocated > 0) {
+                    itemEntry[field] += orderAllocated;
+                    orderEntry[field] += orderAllocated;
+                    availableByOrderDesign.set(orderKey, orderAvailable - orderAllocated);
+                }
+
+                const remainingNeed = need - orderAllocated;
+                const available = availableByDesign.get(key) || 0;
+                const allocated = Math.min(available, remainingNeed);
                 if (allocated <= 0) return;
 
                 itemEntry[field] += allocated;
@@ -302,7 +319,7 @@ function buildInboundChart(records, itemById) {
             bucket.quantity += quantity;
             bucket.records.push({
                 recordId: record._id,
-                inventoryDate: record.inventoryDate || record.createdAt,
+                createdAt: record.createdAt,
                 itemId: recordItem.itemId,
                 itemName: item.name,
                 designNumber: item.designNumber,
@@ -328,19 +345,19 @@ export async function getOverviewProductionAnalytics({ today, previousDay } = {}
 
     const orders = await getProgressOrders();
     const designNumbers = collectDesignNumbers(orders);
-    const { itemById, itemIdsByKey, stockByType } = await getItemContext(designNumbers);
+    const { itemById, itemIdsByKey, stockByType, stockByTypeByOrder } = await getItemContext(designNumbers);
 
-    const progressByOrderId = allocateStockToOrders(orders, stockByType, itemIdsByKey);
+    const progressByOrderId = allocateStockToOrders(orders, stockByType, itemIdsByKey, stockByTypeByOrder);
 
     const previousRecords = await InventoryRecord.find({
         type: 'in',
-        inventoryDate: { $gte: previousStart, $lte: previousEnd }
-    }).sort({ inventoryDate: 1, createdAt: 1 });
+        createdAt: { $gte: previousStart, $lte: previousEnd }
+    }).sort({ createdAt: 1 });
 
     const todayRecords = await InventoryRecord.find({
         type: 'in',
-        inventoryDate: { $gte: todayStart, $lte: todayEnd }
-    }).sort({ inventoryDate: 1, createdAt: 1 });
+        createdAt: { $gte: todayStart, $lte: todayEnd }
+    }).sort({ createdAt: 1 });
 
     await hydrateRecordItems([...previousRecords, ...todayRecords], itemById);
 
@@ -383,8 +400,8 @@ export async function getOrderProductionProgress(orderNumber) {
     if (!targetOrder) return null;
 
     const designNumbers = collectDesignNumbers(orders);
-    const { itemIdsByKey, stockByType } = await getItemContext(designNumbers);
-    const progressByOrderId = allocateStockToOrders(orders, stockByType, itemIdsByKey);
+    const { itemIdsByKey, stockByType, stockByTypeByOrder } = await getItemContext(designNumbers);
+    const progressByOrderId = allocateStockToOrders(orders, stockByType, itemIdsByKey, stockByTypeByOrder);
     const progress = serializeProgress(progressByOrderId.get(String(targetOrder._id)));
 
     return {

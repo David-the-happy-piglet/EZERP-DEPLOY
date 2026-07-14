@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import orderDAO from './dao.js';
-import { OrderStatus, PaymentStatus } from './schema.js';
+import { OrderStatus, PaymentStatus, FeedbackStatus, ProcessStepType } from './schema.js';
 import { saveFile, getFilePath, fileExists, listFiles, ensureOrderFolder } from '../utils/fileStorage.js';
 import { batchImportOrders } from '../utils/batchImport.js';
 const router = express.Router();
@@ -267,6 +267,78 @@ router.put('/:id/items/:itemId', async (req, res) => {
         const { id, itemId } = req.params;
         const { price = 0, quantity = 1, version } = req.body;
         const order = await orderDAO.updateItem(id, itemId, price, quantity, version);
+        res.json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.patch('/:id/items/:itemId/customer-accepted', async (req, res) => {
+    try {
+        const order = await orderDAO.markCustomerAccepted(req.params.id, req.params.itemId, req.body.accepted !== false);
+        res.json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.post('/:id/items/:itemId/customer-feedback', async (req, res) => {
+    try {
+        if (!req.body.content || !String(req.body.content).trim()) {
+            return res.status(400).json({ error: 'Feedback content is required' });
+        }
+        const order = await orderDAO.addCustomerFeedback(req.params.id, req.params.itemId, req.body);
+        res.status(201).json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.patch('/:id/items/:itemId/customer-feedback/:feedbackId', async (req, res) => {
+    try {
+        if (req.body.status && !Object.values(FeedbackStatus).includes(req.body.status)) {
+            return res.status(400).json({ error: 'Invalid feedback status' });
+        }
+        const order = await orderDAO.updateCustomerFeedback(req.params.id, req.params.itemId, req.params.feedbackId, req.body);
+        res.json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.put('/:id/items/:itemId/production-process', async (req, res) => {
+    try {
+        const steps = req.body.steps || [];
+        for (const step of steps) {
+            if (!Object.values(ProcessStepType).includes(step.type)) {
+                return res.status(400).json({ error: 'Invalid production process step type' });
+            }
+        }
+        const order = await orderDAO.setProductionProcess(req.params.id, req.params.itemId, steps, req.body.updatedBy || '');
+        res.json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.post('/:id/items/:itemId/production-process/template', async (req, res) => {
+    try {
+        const order = await orderDAO.importTemplateProductionProcess(req.params.id, req.params.itemId, req.body.updatedBy || '');
+        res.json(order);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+router.patch('/:id/items/:itemId/production-process/:stepId', async (req, res) => {
+    try {
+        const order = await orderDAO.updateProductionProcessStep(
+            req.params.id,
+            req.params.itemId,
+            req.params.stepId,
+            req.body,
+            req.body.updatedBy || ''
+        );
         res.json(order);
     } catch (error) {
         res.status(400).json({ error: error.message });

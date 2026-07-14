@@ -10,6 +10,15 @@ interface InventoryRecordProps {
     onBack: () => void;
 }
 
+interface InventoryRecordPageResponse {
+    data: InvRecord[];
+    pagination: {
+        currentPage: number;
+        totalPages: number;
+        totalRecords: number;
+    };
+}
+
 const PAGE_SIZE = 30;
 
 const normalizeVersion = (value?: string) => {
@@ -25,6 +34,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const [error, setError] = useState<string | null>(null);
     const [signingRecord, setSigningRecord] = useState<string | null>(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalRecords, setTotalRecords] = useState(0);
 
     // QC states
     const [showSizeQCModal, setShowSizeQCModal] = useState(false);
@@ -47,22 +58,20 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         fetchItems();
     }, []);
 
-    const fetchRecords = async () => {
+    const fetchRecords = async (page = 1) => {
         try {
             setLoading(true);
-            const response = await inventoryRecordService.getAll();
-            // Backend returns wrapped response: { success: true, data: [...] }
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const responseData = response.data as any;
-            const allRecords = (responseData.data as InvRecord[]) || [];
+            setError(null);
+            const response = await inventoryRecordService.getPaginated(page, PAGE_SIZE);
+            // Backend returns: { success: true, data: [...], pagination: {...} }
+            const responseData = response.data as InventoryRecordPageResponse;
+            const pageRecords = (responseData.data as InvRecord[]) || [];
+            const pagination = responseData.pagination || {};
 
-            // Sort by business inventory date (newest first)
-            allRecords.sort((a: InvRecord, b: InvRecord) => 
-                new Date(b.inventoryDate || b.createdAt).getTime() - new Date(a.inventoryDate || a.createdAt).getTime()
-            );
-
-            setRecords(allRecords);
-            setCurrentPage(1);
+            setRecords(pageRecords);
+            setCurrentPage(pagination.currentPage || page);
+            setTotalPages(Math.max(1, pagination.totalPages || 1));
+            setTotalRecords(pagination.totalRecords || 0);
         } catch (err: any) {
             console.error('Failed to fetch inventory records:', err);
             setError('加载库存记录失败');
@@ -73,7 +82,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
 
     const fetchItems = async () => {
         try {
-            const response = await itemService.getAll();
+            const response = await itemService.getLookup();
             setItems((response.data as Item[]) || []);
         } catch (err: any) {
             console.error('Failed to fetch items:', err);
@@ -93,7 +102,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
             await inventoryRecordService.sign(recordId, currentUser.username);
 
             // Refresh records and items
-            await fetchRecords();
+            await fetchRecords(currentPage);
             await fetchItems();
             
         } catch (err: any) {
@@ -101,6 +110,20 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
             setError(err.response?.data?.message || '确认记录失败，请重试');
         } finally {
             setSigningRecord(null);
+        }
+    };
+
+    const handleFinanceConfirm = async (recordId: string) => {
+        if (!currentUser || !currentUser.username) {
+            setError('用户信息不可用');
+            return;
+        }
+        try {
+            await inventoryRecordService.financeConfirm(recordId, currentUser.username);
+            await fetchRecords(currentPage);
+        } catch (err: any) {
+            console.error('Failed to finance confirm record:', err);
+            setError(err.response?.data?.message || '财务确认失败，请重试');
         }
     };
 
@@ -128,7 +151,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         if (!deletingRecordId) return;
         try {
             await inventoryRecordService.delete(deletingRecordId);
-            await fetchRecords();
+            const nextPage = records.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage;
+            await fetchRecords(nextPage);
             setShowDeleteConfirm(false);
             setDeletingRecordId(null);
         } catch (err: any) {
@@ -140,7 +164,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const handleEditSuccess = async () => {
         setShowEditModal(false);
         setEditingRecord(null);
-        await fetchRecords();
+        await fetchRecords(currentPage);
     };
 
     const isNoQCRequired = (record: InvRecord) => {
@@ -173,7 +197,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const handleQCSuccess = async () => {
         setShowSizeQCModal(false);
         setShowAppearanceQCModal(false);
-        await fetchRecords();
+        await fetchRecords(currentPage);
         // Option: Show alert if there were rejections
     };
 
@@ -184,9 +208,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     };
 
     const canSign = currentUser && [Role.ADMIN, Role.INVENTORY].includes(currentUser.role);
+    const canFinanceConfirm = currentUser && [Role.ADMIN, Role.FINANCE].includes(currentUser.role);
     const isQC = currentUser && currentUser.role === Role.QC;
-    const totalPages = Math.max(1, Math.ceil(records.length / PAGE_SIZE));
-    const paginatedRecords = records.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     if (loading) {
         return (
@@ -205,9 +228,9 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         <Container className="mt-4">
             <Card>
                 <Card.Header className="d-flex justify-content-between align-items-center">
-                    <h3 className="mb-0">📋 库存记录</h3>
+                    <h3 className="mb-0">查看出入库/质检/审核记录</h3>
                     <div>
-                        <Button variant="outline-secondary" onClick={fetchRecords} className="me-2">
+                        <Button variant="outline-secondary" onClick={() => fetchRecords(currentPage)} className="me-2">
                             刷新
                         </Button>
                         <Button variant="outline-secondary" onClick={onBack}>
@@ -227,15 +250,17 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <th>类型</th>
                                     <th>操作人</th>
                                     <th>物品详情</th>
+                                    <th>生产者</th>
                                     <th>质检状态</th>
                                     <th>库管确认</th>
-                                    <th>入库/出库日期</th>
+                                    <th>财务确认</th>
+                                    <th>入库/出库时间</th>
                                     <th>备注</th>
                                     <th>操作</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {paginatedRecords.map((record: InvRecord) => {
+                                {records.map((record: InvRecord) => {
                                     const canEditDelete = !record.SizeQChecked && !record.AppearanceQChecked && !record.signed && currentUser?.username === record.byUser;
                                     return (
                                     <tr key={record._id}>
@@ -255,6 +280,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 })}
                                             </div>
                                         </td>
+                                        <td>{record.producer || '-'}</td>
                                         <td>
                                             {record.type === 'in' ? (
                                                 isNoQCRequired(record) ? (
@@ -311,7 +337,21 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                             )}
                                         </td>
                                         <td>
-                                            {new Date(record.inventoryDate || record.createdAt).toLocaleDateString()}
+                                            {record.financeConfirmed ? (
+                                                <Badge bg="success">已确认 ({record.financeConfirmedBy})</Badge>
+                                            ) : (
+                                                <div className="d-flex flex-column gap-1">
+                                                    <Badge bg="secondary">待确认</Badge>
+                                                    {canFinanceConfirm && record.type === 'in' && (
+                                                        <Button size="sm" variant="outline-success" onClick={() => handleFinanceConfirm(record._id)}>
+                                                            财务确认
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {new Date(record.createdAt).toLocaleDateString()}
                                         </td>
                                         <td>
                                             {record.description || '-'}
@@ -388,17 +428,17 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                             </tbody>
                         </Table>
                     )}
-                    {records.length > PAGE_SIZE && (
+                    {totalPages > 1 && (
                         <div className="d-flex justify-content-between align-items-center mt-3">
                             <span className="text-muted small">
-                                第 {currentPage} / {totalPages} 页，共 {records.length} 条
+                                第 {currentPage} / {totalPages} 页，共 {totalRecords} 条
                             </span>
                             <div className="d-flex gap-2">
                                 <Button
                                     variant="outline-secondary"
                                     size="sm"
                                     disabled={currentPage === 1}
-                                    onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                                    onClick={() => fetchRecords(Math.max(1, currentPage - 1))}
                                 >
                                     上一页
                                 </Button>
@@ -406,7 +446,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     variant="outline-secondary"
                                     size="sm"
                                     disabled={currentPage === totalPages}
-                                    onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                                    onClick={() => fetchRecords(Math.min(totalPages, currentPage + 1))}
                                 >
                                     下一页
                                 </Button>
@@ -484,6 +524,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                         <li><strong>所有用户</strong>：可以看到系统内所有库存记录</li>
                                         <li><strong>INVENTORY</strong>：可以确认记录，确认后才会更新实际库存</li>
                                         <li><strong>QC</strong>：负责产品尺寸及外观质检</li>
+                                        <li><strong>FINANCE</strong>：可以审核入库记录的财务确认状态</li>
                                     </ul>
                                 </Card.Body>
                             </Card>
@@ -519,7 +560,6 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
     const [type, setType] = useState<'in' | 'out'>('in');
     const [orderId, setOrderId] = useState('');
     const [description, setDescription] = useState('');
-    const [inventoryDate, setInventoryDate] = useState('');
     const [items, setItems] = useState<{ itemId: string; quantity: number }[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [filteredItems, setFilteredItems] = useState<Item[]>([]);
@@ -531,7 +571,6 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
             setType(record.type);
             setOrderId(record.orderId || '');
             setDescription(record.description || '');
-            setInventoryDate((record.inventoryDate || record.createdAt || new Date().toISOString()).split('T')[0]);
             setItems(record.items.map(it => ({ itemId: it.itemId, quantity: it.quantity })));
             setError(null);
         }
@@ -617,8 +656,7 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                 type,
                 orderId: orderId || undefined,
                 description,
-                items,
-                inventoryDate
+                items
             });
             onSuccess();
         } catch (err: any) {
@@ -658,16 +696,6 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                                     value={orderId} 
                                     onChange={(e: ChangeEvent<HTMLInputElement>) => setOrderId(e.target.value)}
                                     placeholder="请输入订单号"
-                                />
-                            </Form.Group>
-                        </Col>
-                        <Col md={6}>
-                            <Form.Group className="mb-3">
-                                <Form.Label>入库/出库日期</Form.Label>
-                                <Form.Control
-                                    type="date"
-                                    value={inventoryDate}
-                                    onChange={(e: ChangeEvent<HTMLInputElement>) => setInventoryDate(e.target.value)}
                                 />
                             </Form.Group>
                         </Col>

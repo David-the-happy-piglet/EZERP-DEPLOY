@@ -44,10 +44,20 @@ const itemSchema = new mongoose.Schema({
     },
     size: {
         type: String,
-    
+        required: function() { return this.type === itemType.MATERIAL; }
+    },
+    material: {
+        type: String,
+        trim: true,
+        required: function() { return this.type === itemType.MATERIAL; }
     },
     standard: {
         type: String
+    },
+    weight: {
+        type: Number,
+        min: 0,
+        required: function() { return this.type === itemType.MATERIAL; }
     },
     description: {
         type: String,
@@ -58,6 +68,11 @@ const itemSchema = new mongoose.Schema({
     },
     folderPath: {
         type: String,
+    },
+    orderNumber: {
+        type: String,
+        trim: true,
+        default: ''
     }
 });
 

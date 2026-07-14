@@ -13,6 +13,100 @@ export const OrderStatus = {
     COMPLETED: 'COMPLETED'
 };
 
+export const ProcessStepType = {
+    CUTTING: 'CUTTING',
+    MACHINING: 'MACHINING',
+    SURFACE: 'SURFACE',
+    SECONDARY_MACHINING: 'SECONDARY_MACHINING',
+    WIRE_THREAD_INSERT: 'WIRE_THREAD_INSERT'
+};
+
+export const FeedbackStatus = {
+    PROCESSING: '处理中',
+    RESOLVED: '已处理'
+};
+
+const customerFeedbackSchema = new mongoose.Schema({
+    _id: {
+        type: String,
+        required: true
+    },
+    content: {
+        type: String,
+        required: true,
+        trim: true
+    },
+    status: {
+        type: String,
+        enum: Object.values(FeedbackStatus),
+        default: FeedbackStatus.PROCESSING
+    },
+    createdBy: {
+        type: String,
+        trim: true
+    },
+    createdAt: {
+        type: Date,
+        default: Date.now
+    },
+    updatedAt: {
+        type: Date,
+        default: Date.now
+    }
+}, { _id: false });
+
+const productionProcessStepSchema = new mongoose.Schema({
+    _id: {
+        type: String,
+        required: true
+    },
+    type: {
+        type: String,
+        enum: Object.values(ProcessStepType),
+        required: true
+    },
+    sequence: {
+        type: Number,
+        required: true,
+        min: 1
+    },
+    cuttingInfo: {
+        ingotNumber: String,
+        blankQuantity: Number,
+        material: String,
+        supplementQuantity: Number,
+        materialDensity: Number,
+        materialWeight: Number,
+        blankSize: String,
+        cuttingArea: Number,
+        machiningSize: String
+    },
+    machiningInfo: {
+        machiningTime: Number,
+        tooling: String,
+        machineNumber: String
+    },
+    surfaceInfo: {
+        surfaceType: String,
+        surfaceUnitPrice: Number,
+        surfaceArea: Number
+    },
+    secondaryMachiningInfo: {
+        machiningTime: Number,
+        tooling: String,
+        machineNumber: String
+    },
+    wireThreadInsertInfo: {
+        insertModel: String,
+        insertQuantity: Number
+    },
+    updatedBy: String,
+    updatedAt: {
+        type: Date,
+        default: Date.now
+    }
+}, { _id: false });
+
 // Payment status enum
 export const PaymentStatus = {
     PENDING: 'PENDING',
@@ -76,6 +170,19 @@ const orderSchema = new mongoose.Schema({
             type: Number,
             default: 0,
             min: 0
+        },
+        customerAccepted: {
+            type: Boolean,
+            default: false
+        },
+        customerAcceptedAt: Date,
+        customerFeedback: {
+            type: [customerFeedbackSchema],
+            default: []
+        },
+        productionProcess: {
+            type: [productionProcessStepSchema],
+            default: []
         }
     }],
     totalAmount: {
