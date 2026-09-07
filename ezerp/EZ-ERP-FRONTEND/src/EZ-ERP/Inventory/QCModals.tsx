@@ -22,6 +22,12 @@ export interface InventoryRecord {
     financeConfirmed?: boolean;
     financeConfirmedBy?: string;
     financeConfirmedAt?: string;
+    financeReviewStatus?: 'pending' | 'changes_requested' | 'resubmitted' | 'confirmed';
+    financeOpinion?: string;
+    financeOpinionBy?: string;
+    financeOpinionAt?: string;
+    financeRevisionBy?: string;
+    financeRevisionAt?: string;
     producer?: string;
     producerType?: 'employee' | 'supplier' | '';
     description?: string;

@@ -7,6 +7,7 @@ import orderDAO from '../Orders/dao.js';
 import messageDAO from '../Messages/dao.js';
 import { saveFile } from '../utils/fileStorage.js';
 import { verifyRole } from '../middleware/roleVerify.js';
+import { verifySession } from '../middleware/auth.js';
 import { UserRole } from '../Users/schema.js';
 import { getOverviewProductionAnalytics, getOrderProductionProgress } from '../utils/productionAnalytics.js';
 import { normalizeProductVersion, versionQuery } from '../utils/productVersion.js';
@@ -287,9 +288,44 @@ router.get('/date-range/:startDate/:endDate', async (req, res) => {
 });
 
 // Update inventory record
-router.put('/:id', async (req, res) => {
+router.put('/:id', verifySession, async (req, res) => {
     try {
-        const { quantity, type, description } = req.body;
+        const record = await inventoryRecordDAO.getInventoryRecordById(req.params.id);
+        if (!record) {
+            return res.status(404).json({
+                success: false,
+                message: 'Inventory record not found'
+            });
+        }
+
+        const sessionUser = req.session.user;
+        const reviewStatus = record.financeReviewStatus
+            || (record.financeOpinion ? 'changes_requested' : 'pending');
+        const isOwner = sessionUser.username === record.byUser;
+        const isWarehouseManager = [UserRole.INVENTORY, UserRole.ADMIN].includes(sessionUser.role);
+        const isEditableDraft = isOwner
+            && !record.SizeQChecked
+            && !record.AppearanceQChecked
+            && !record.signed;
+        const isFinanceCorrection = record.type === 'in'
+            && !record.financeConfirmed
+            && ['changes_requested', 'resubmitted'].includes(reviewStatus)
+            && (isOwner || isWarehouseManager);
+
+        if (!isEditableDraft && !isFinanceCorrection) {
+            return res.status(403).json({
+                success: false,
+                message: '仅提交者可编辑未审核记录；财务退回后，提交者或仓库管理员可修改入库记录。'
+            });
+        }
+
+        const allowedFields = ['items', 'type', 'description', 'orderId', 'producer', 'producerType'];
+        const updateData = Object.fromEntries(
+            allowedFields
+                .filter(field => Object.prototype.hasOwnProperty.call(req.body, field))
+                .map(field => [field, req.body[field]])
+        );
+        const { items, type } = updateData;
         
         // Validate type if provided
         if (type && !['in', 'out'].includes(type)) {
@@ -299,28 +335,100 @@ router.put('/:id', async (req, res) => {
             });
         }
 
-        // Validate quantity if provided
-        if (quantity && quantity <= 0) {
+        if (isFinanceCorrection && type && type !== 'in') {
             return res.status(400).json({
                 success: false,
-                message: 'Quantity must be greater than 0'
+                message: '财务退回的入库记录不能改为出库记录。'
             });
         }
 
-        const record = await inventoryRecordDAO.updateInventoryRecord(req.params.id, req.body);
-        
-        if (!record) {
-            return res.status(404).json({
-                success: false,
-                message: 'Inventory record not found'
-            });
+        if (items !== undefined) {
+            if (!Array.isArray(items) || items.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: '请至少保留一个入库物品。'
+                });
+            }
+
+            const itemIds = new Set();
+            for (const item of items) {
+                if (!item?.itemId || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: '每个物品都必须包含有效的物品编号和大于 0 的数量。'
+                    });
+                }
+                if (itemIds.has(item.itemId)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: '同一物品不能在一条记录中重复出现。'
+                    });
+                }
+                itemIds.add(item.itemId);
+            }
+            updateData.items = items.map(item => ({
+                itemId: item.itemId,
+                quantity: Number(item.quantity)
+            }));
         }
 
-        res.json({
-            success: true,
-            message: 'Inventory record updated successfully',
-            data: record
-        });
+        if (isFinanceCorrection) {
+            updateData.financeReviewStatus = 'resubmitted';
+            updateData.financeRevisionBy = sessionUser.username;
+            updateData.financeRevisionAt = new Date();
+        }
+
+        // A finance-returned record may already have been confirmed by the warehouse.
+        // Keep actual stock in sync when its inbound item quantities are corrected.
+        const stockDeltas = [];
+        if (record.signed && isFinanceCorrection && updateData.items) {
+            const oldQuantities = new Map(record.items.map(item => [item.itemId, item.quantity]));
+            const newQuantities = new Map(updateData.items.map(item => [item.itemId, item.quantity]));
+            const itemIds = new Set([...oldQuantities.keys(), ...newQuantities.keys()]);
+
+            for (const itemId of itemIds) {
+                const delta = (newQuantities.get(itemId) || 0) - (oldQuantities.get(itemId) || 0);
+                if (!delta) continue;
+                const itemData = await itemDAO.getItemById(itemId);
+                if (!itemData) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `物品 ${itemId} 不存在，无法修改已入库记录。`
+                    });
+                }
+                if (itemData.quantity + delta < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `${itemData.name} 的当前库存不足以完成本次更正。`
+                    });
+                }
+                stockDeltas.push({ itemId, delta });
+            }
+        }
+
+        const appliedDeltas = [];
+        try {
+            for (const { itemId, delta } of stockDeltas) {
+                await itemDAO.updateItemQuantity(itemId, delta);
+                appliedDeltas.push({ itemId, delta });
+            }
+
+            const updatedRecord = await inventoryRecordDAO.updateInventoryRecord(req.params.id, updateData);
+            res.json({
+                success: true,
+                message: isFinanceCorrection ? '入库记录已修改，等待财务重新确认。' : 'Inventory record updated successfully',
+                data: updatedRecord
+            });
+        } catch (updateError) {
+            for (const { itemId, delta } of appliedDeltas.reverse()) {
+                try {
+                    await itemDAO.updateItemQuantity(itemId, -delta);
+                } catch (rollbackError) {
+                    console.error('Failed to roll back inventory correction:', rollbackError);
+                }
+            }
+            throw updateError;
+        }
     } catch (error) {
         res.status(500).json({
             success: false,
@@ -419,6 +527,17 @@ router.patch('/:id/sign', async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: 'Inventory record not found'
+            });
+        }
+
+        const financeReviewStatus = record.financeReviewStatus
+            || (record.financeOpinion ? 'changes_requested' : 'pending');
+        if (!record.financeConfirmed && ['changes_requested', 'resubmitted'].includes(financeReviewStatus)) {
+            return res.status(400).json({
+                success: false,
+                message: financeReviewStatus === 'changes_requested'
+                    ? '财务已提出修改意见，请先修改入库记录。'
+                    : '入库记录已修改，需等待财务重新确认后才能确认入库。'
             });
         }
 
@@ -524,23 +643,83 @@ router.patch('/:id/sign', async (req, res) => {
 
 router.patch('/:id/finance-confirm', verifyRole([UserRole.FINANCE, UserRole.ADMIN]), async (req, res) => {
     try {
-        const { financeConfirmedBy } = req.body;
-        if (!financeConfirmedBy) {
-            return res.status(400).json({
-                success: false,
-                message: 'Finance confirmer is required'
-            });
-        }
-        const record = await inventoryRecordDAO.financeConfirmInventoryRecord(req.params.id, financeConfirmedBy);
-        if (!record) {
+        const existingRecord = await inventoryRecordDAO.getInventoryRecordById(req.params.id);
+        if (!existingRecord) {
             return res.status(404).json({
                 success: false,
                 message: 'Inventory record not found'
             });
         }
+        if (existingRecord.type !== 'in') {
+            return res.status(400).json({
+                success: false,
+                message: '仅入库记录需要财务确认。'
+            });
+        }
+        const reviewStatus = existingRecord.financeReviewStatus
+            || (existingRecord.financeOpinion ? 'changes_requested' : 'pending');
+        if (reviewStatus === 'changes_requested') {
+            return res.status(400).json({
+                success: false,
+                message: '该记录尚未按财务意见修改，暂不能确认。'
+            });
+        }
+
+        const record = await inventoryRecordDAO.financeConfirmInventoryRecord(
+            req.params.id,
+            req.session.user.username
+        );
         res.json({
             success: true,
             message: 'Inventory record finance confirmed successfully',
+            data: record
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+});
+
+router.patch('/:id/finance-opinion', verifyRole([UserRole.FINANCE, UserRole.ADMIN]), async (req, res) => {
+    try {
+        const financeOpinion = String(req.body.financeOpinion || '').trim();
+        if (!financeOpinion) {
+            return res.status(400).json({
+                success: false,
+                message: '无法确认时请填写财务意见。'
+            });
+        }
+        if (financeOpinion.length > 2000) {
+            return res.status(400).json({
+                success: false,
+                message: '财务意见不能超过 2000 个字符。'
+            });
+        }
+
+        const existingRecord = await inventoryRecordDAO.getInventoryRecordById(req.params.id);
+        if (!existingRecord) {
+            return res.status(404).json({
+                success: false,
+                message: 'Inventory record not found'
+            });
+        }
+        if (existingRecord.type !== 'in') {
+            return res.status(400).json({
+                success: false,
+                message: '仅入库记录需要财务审核。'
+            });
+        }
+
+        const record = await inventoryRecordDAO.requestFinanceChanges(
+            req.params.id,
+            req.session.user.username,
+            financeOpinion
+        );
+        res.json({
+            success: true,
+            message: '财务意见已提交，等待入库记录修改。',
             data: record
         });
     } catch (error) {

@@ -178,7 +178,12 @@ export default function Overview() {
 
             if (hasAnyRole(currentUser, Role.FINANCE, Role.ADMIN)) {
                 recordsData
-                    .filter((record: any) => record.type === 'in' && !record.financeConfirmed)
+                    .filter((record: any) =>
+                        record.type === 'in'
+                        && !record.financeConfirmed
+                        && record.financeReviewStatus !== 'changes_requested'
+                        && !(record.financeOpinion && !record.financeReviewStatus)
+                    )
                     .slice(0, 5)
                     .forEach((record: any) => nextAlerts.push({
                         title: '待财务审核',
@@ -187,6 +192,27 @@ export default function Overview() {
                         action: '/EZERP/Inventory'
                     }));
             }
+
+            recordsData
+                .filter((record: any) =>
+                    record.type === 'in'
+                    && !record.financeConfirmed
+                    && (
+                        record.financeReviewStatus === 'changes_requested'
+                        || (record.financeOpinion && !record.financeReviewStatus)
+                    )
+                    && (
+                        hasAnyRole(currentUser, Role.INVENTORY, Role.ADMIN)
+                        || record.byUser === currentUser.username
+                    )
+                )
+                .slice(0, 5)
+                .forEach((record: any) => nextAlerts.push({
+                    title: '财务退回待修改',
+                    content: `入库申请 ${record._id}：${record.financeOpinion || '请按财务意见修改'}`,
+                    variant: 'danger',
+                    action: '/EZERP/Inventory'
+                }));
 
             if (hasAnyRole(currentUser, Role.QC, Role.ADMIN)) {
                 recordsData

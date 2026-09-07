@@ -26,6 +26,13 @@ const normalizeVersion = (value?: string) => {
     return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
 };
 
+const getFinanceReviewStatus = (record?: InvRecord | null) => {
+    if (!record) return 'pending';
+    if (record.financeConfirmed) return 'confirmed';
+    if (record.financeReviewStatus) return record.financeReviewStatus;
+    return record.financeOpinion ? 'changes_requested' : 'pending';
+};
+
 export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [records, setRecords] = useState<InvRecord[]>([]);
@@ -52,6 +59,11 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const [editingRecord, setEditingRecord] = useState<InvRecord | null>(null);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
+    const [showFinanceReviewModal, setShowFinanceReviewModal] = useState(false);
+    const [selectedFinanceRecord, setSelectedFinanceRecord] = useState<InvRecord | null>(null);
+    const [financeOpinion, setFinanceOpinion] = useState('');
+    const [financeReviewLoading, setFinanceReviewLoading] = useState(false);
+    const [financeReviewError, setFinanceReviewError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchRecords();
@@ -113,17 +125,50 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         }
     };
 
-    const handleFinanceConfirm = async (recordId: string) => {
+    const handleOpenFinanceReview = (record: InvRecord) => {
+        setSelectedFinanceRecord(record);
+        setFinanceOpinion(record.financeOpinion || '');
+        setFinanceReviewError(null);
+        setShowFinanceReviewModal(true);
+    };
+
+    const handleFinanceConfirm = async () => {
+        if (!selectedFinanceRecord) return;
         if (!currentUser || !currentUser.username) {
             setError('用户信息不可用');
             return;
         }
         try {
-            await inventoryRecordService.financeConfirm(recordId, currentUser.username);
+            setFinanceReviewLoading(true);
+            await inventoryRecordService.financeConfirm(selectedFinanceRecord._id);
+            setShowFinanceReviewModal(false);
+            setSelectedFinanceRecord(null);
             await fetchRecords(currentPage);
         } catch (err: any) {
             console.error('Failed to finance confirm record:', err);
-            setError(err.response?.data?.message || '财务确认失败，请重试');
+            setFinanceReviewError(err.response?.data?.message || '财务确认失败，请重试');
+        } finally {
+            setFinanceReviewLoading(false);
+        }
+    };
+
+    const handleSubmitFinanceOpinion = async () => {
+        if (!selectedFinanceRecord) return;
+        if (!financeOpinion.trim()) {
+            setFinanceReviewError('无法确认时请填写财务意见');
+            return;
+        }
+        try {
+            setFinanceReviewLoading(true);
+            await inventoryRecordService.submitFinanceOpinion(selectedFinanceRecord._id, financeOpinion.trim());
+            setShowFinanceReviewModal(false);
+            setSelectedFinanceRecord(null);
+            await fetchRecords(currentPage);
+        } catch (err: any) {
+            console.error('Failed to submit finance opinion:', err);
+            setFinanceReviewError(err.response?.data?.message || '提交财务意见失败，请重试');
+        } finally {
+            setFinanceReviewLoading(false);
         }
     };
 
@@ -164,7 +209,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const handleEditSuccess = async () => {
         setShowEditModal(false);
         setEditingRecord(null);
-        await fetchRecords(currentPage);
+        await Promise.all([fetchRecords(currentPage), fetchItems()]);
     };
 
     const isNoQCRequired = (record: InvRecord) => {
@@ -254,6 +299,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <th>质检状态</th>
                                     <th>库管确认</th>
                                     <th>财务确认</th>
+                                    <th>财务意见</th>
                                     <th>入库/出库时间</th>
                                     <th>备注</th>
                                     <th>操作</th>
@@ -261,7 +307,20 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                             </thead>
                             <tbody>
                                 {records.map((record: InvRecord) => {
-                                    const canEditDelete = !record.SizeQChecked && !record.AppearanceQChecked && !record.signed && currentUser?.username === record.byUser;
+                                    const financeReviewStatus = getFinanceReviewStatus(record);
+                                    const isFinanceCorrection = record.type === 'in'
+                                        && !record.financeConfirmed
+                                        && ['changes_requested', 'resubmitted'].includes(financeReviewStatus);
+                                    const canEditDraft = !record.SizeQChecked
+                                        && !record.AppearanceQChecked
+                                        && !record.signed
+                                        && currentUser?.username === record.byUser;
+                                    const canEditFinanceCorrection = isFinanceCorrection
+                                        && (
+                                            currentUser?.username === record.byUser
+                                            || [Role.INVENTORY, Role.ADMIN].includes(currentUser?.role)
+                                        );
+                                    const canEditRecord = canEditDraft || canEditFinanceCorrection;
                                     return (
                                     <tr key={record._id}>
                                         <td>{getTypeBadge(record.type)}</td>
@@ -341,13 +400,39 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 <Badge bg="success">已确认 ({record.financeConfirmedBy})</Badge>
                                             ) : (
                                                 <div className="d-flex flex-column gap-1">
-                                                    <Badge bg="secondary">待确认</Badge>
+                                                    {financeReviewStatus === 'changes_requested' ? (
+                                                        <Badge bg="danger">需修改</Badge>
+                                                    ) : financeReviewStatus === 'resubmitted' ? (
+                                                        <Badge bg="warning" text="dark">待复核</Badge>
+                                                    ) : (
+                                                        <Badge bg="secondary">待确认</Badge>
+                                                    )}
                                                     {canFinanceConfirm && record.type === 'in' && (
-                                                        <Button size="sm" variant="outline-success" onClick={() => handleFinanceConfirm(record._id)}>
-                                                            财务确认
+                                                        <Button size="sm" variant="outline-primary" onClick={() => handleOpenFinanceReview(record)}>
+                                                            财务审核
                                                         </Button>
                                                     )}
                                                 </div>
+                                            )}
+                                        </td>
+                                        <td style={{ minWidth: '180px', maxWidth: '280px' }}>
+                                            {record.financeOpinion ? (
+                                                <div className="small">
+                                                    <div className="text-wrap">{record.financeOpinion}</div>
+                                                    <div className="text-muted mt-1">
+                                                        {record.financeOpinionBy || '财务'}
+                                                        {record.financeOpinionAt
+                                                            ? ` · ${new Date(record.financeOpinionAt).toLocaleDateString()}`
+                                                            : ''}
+                                                    </div>
+                                                    {financeReviewStatus === 'resubmitted' && (
+                                                        <div className="text-primary mt-1">
+                                                            已由 {record.financeRevisionBy || '提交者/仓库'} 修改
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <span className="text-muted">-</span>
                                             )}
                                         </td>
                                         <td>
@@ -358,7 +443,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                         </td>
                                         <td>
                                             <div className="d-flex gap-1 flex-column">
-                                                {canEditDelete && (
+                                                {canEditRecord && (
                                                     <div className="d-flex gap-1 mb-1">
                                                         <Button
                                                             variant="outline-warning"
@@ -368,14 +453,16 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                         >
                                                             编辑
                                                         </Button>
-                                                        <Button
-                                                            variant="outline-danger"
-                                                            size="sm"
-                                                            onClick={() => handleDeleteClick(record._id)}
-                                                            className="flex-grow-1"
-                                                        >
-                                                            删除
-                                                        </Button>
+                                                        {canEditDraft && (
+                                                            <Button
+                                                                variant="outline-danger"
+                                                                size="sm"
+                                                                onClick={() => handleDeleteClick(record._id)}
+                                                                className="flex-grow-1"
+                                                            >
+                                                                删除
+                                                            </Button>
+                                                        )}
                                                     </div>
                                                 )}
                                                 {isQC && record.type === 'in' && !isNoQCRequired(record) && (
@@ -407,8 +494,16 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                     variant="success"
                                                     size="sm"
                                                     onClick={() => handleSignRecord(record._id)}
-                                                        disabled={signingRecord === record._id || (record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked))}
-                                                        title={record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked) ? '必须先经过尺寸和外观质检' : ''}
+                                                        disabled={
+                                                            signingRecord === record._id
+                                                            || isFinanceCorrection
+                                                            || (record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked))
+                                                        }
+                                                        title={isFinanceCorrection
+                                                            ? '需先完成财务意见修改并由财务重新确认'
+                                                            : record.type === 'in' && !isNoQCRequired(record) && (!record.SizeQChecked || !record.AppearanceQChecked)
+                                                                ? '必须先经过尺寸和外观质检'
+                                                                : ''}
                                                 >
                                                     {signingRecord === record._id ? (
                                                         <>
@@ -496,6 +591,61 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                         onSuccess={handleEditSuccess}
                     />
 
+                    <Modal
+                        show={showFinanceReviewModal}
+                        onHide={() => !financeReviewLoading && setShowFinanceReviewModal(false)}
+                    >
+                        <Modal.Header closeButton>
+                            <Modal.Title>财务审核</Modal.Title>
+                        </Modal.Header>
+                        <Modal.Body>
+                            {financeReviewError && <Alert variant="danger">{financeReviewError}</Alert>}
+                            <p className="text-muted small">
+                                记录：{selectedFinanceRecord?._id}
+                            </p>
+                            <Form.Group>
+                                <Form.Label>财务意见</Form.Label>
+                                <Form.Control
+                                    as="textarea"
+                                    rows={4}
+                                    maxLength={2000}
+                                    value={financeOpinion}
+                                    onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setFinanceOpinion(e.target.value)}
+                                    placeholder="如无法确认，请说明需要修改的内容"
+                                />
+                                <Form.Text className="text-muted">
+                                    选择“退回修改”时必须填写，提交者和仓库管理员均可看到。
+                                </Form.Text>
+                            </Form.Group>
+                        </Modal.Body>
+                        <Modal.Footer>
+                            <Button
+                                variant="secondary"
+                                onClick={() => setShowFinanceReviewModal(false)}
+                                disabled={financeReviewLoading}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                variant="outline-danger"
+                                onClick={handleSubmitFinanceOpinion}
+                                disabled={financeReviewLoading || !financeOpinion.trim()}
+                            >
+                                退回修改
+                            </Button>
+                            <Button
+                                variant="success"
+                                onClick={handleFinanceConfirm}
+                                disabled={
+                                    financeReviewLoading
+                                    || getFinanceReviewStatus(selectedFinanceRecord) === 'changes_requested'
+                                }
+                            >
+                                {financeReviewLoading ? <Spinner animation="border" size="sm" /> : '确认无误'}
+                            </Button>
+                        </Modal.Footer>
+                    </Modal>
+
                     {/* Delete Confirmation Modal */}
                     <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)}>
                         <Modal.Header closeButton>
@@ -522,9 +672,10 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <h6 className="text-muted mb-2">权限说明：</h6>
                                     <ul className="mb-0 small text-muted">
                                         <li><strong>所有用户</strong>：可以看到系统内所有库存记录</li>
+                                        <li><strong>提交者 / INVENTORY</strong>：财务退回后可按财务意见修改入库记录</li>
                                         <li><strong>INVENTORY</strong>：可以确认记录，确认后才会更新实际库存</li>
                                         <li><strong>QC</strong>：负责产品尺寸及外观质检</li>
-                                        <li><strong>FINANCE</strong>：可以审核入库记录的财务确认状态</li>
+                                        <li><strong>FINANCE</strong>：可以确认入库记录，或填写意见退回修改</li>
                                     </ul>
                                 </Card.Body>
                             </Card>
@@ -536,6 +687,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     <ul className="mb-0 small text-muted">
                                         <li><Badge bg="secondary" className="me-1">待质检</Badge>：等待尺寸或外观质检通过</li>
                                         <li><Badge bg="secondary" className="me-1">待确认</Badge>：质检通过，等待仓库管理员最终入库确认</li>
+                                        <li><Badge bg="danger" className="me-1">需修改</Badge>：财务已填写意见并退回</li>
+                                        <li><Badge bg="warning" text="dark" className="me-1">待复核</Badge>：记录已修改，等待财务重新确认</li>
                                         <li><Badge bg="success" className="me-1">已确认</Badge>：记录已确认，库存已更新</li>
                                     </ul>
                                 </Card.Body>
@@ -560,6 +713,8 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
     const [type, setType] = useState<'in' | 'out'>('in');
     const [orderId, setOrderId] = useState('');
     const [description, setDescription] = useState('');
+    const [producer, setProducer] = useState('');
+    const [producerType, setProducerType] = useState<'employee' | 'supplier' | ''>('');
     const [items, setItems] = useState<{ itemId: string; quantity: number }[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [filteredItems, setFilteredItems] = useState<Item[]>([]);
@@ -571,6 +726,8 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
             setType(record.type);
             setOrderId(record.orderId || '');
             setDescription(record.description || '');
+            setProducer(record.producer || '');
+            setProducerType(record.producerType || '');
             setItems(record.items.map(it => ({ itemId: it.itemId, quantity: it.quantity })));
             setError(null);
         }
@@ -654,8 +811,10 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
             setLoading(true);
             await inventoryRecordService.update(record._id, {
                 type,
-                orderId: orderId || undefined,
+                orderId,
                 description,
+                producer,
+                producerType,
                 items
             });
             onSuccess();
@@ -674,6 +833,14 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
             </Modal.Header>
             <Modal.Body>
                 {error && <Alert variant="danger">{error}</Alert>}
+                {record?.financeOpinion && !record.financeConfirmed && (
+                    <Alert variant="warning">
+                        <strong>财务意见：</strong>{record.financeOpinion}
+                        <div className="small mt-1">
+                            修改保存后，记录会重新提交给财务确认。
+                        </div>
+                    </Alert>
+                )}
                 <Form>
                     <Row>
                         <Col md={6}>
@@ -682,6 +849,7 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                                 <Form.Select 
                                     value={type} 
                                     onChange={(e: ChangeEvent<HTMLSelectElement>) => setType(e.target.value as 'in' | 'out')}
+                                    disabled={!!record?.financeOpinion && !record.financeConfirmed}
                                 >
                                     <option value="in">入库</option>
                                     <option value="out">出库</option>
@@ -696,6 +864,33 @@ function InventoryRecordEditModal({ show, onHide, record, allItems, onSuccess }:
                                     value={orderId} 
                                     onChange={(e: ChangeEvent<HTMLInputElement>) => setOrderId(e.target.value)}
                                     placeholder="请输入订单号"
+                                />
+                            </Form.Group>
+                        </Col>
+                    </Row>
+
+                    <Row>
+                        <Col md={6}>
+                            <Form.Group className="mb-3">
+                                <Form.Label>生产者类型</Form.Label>
+                                <Form.Select
+                                    value={producerType}
+                                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setProducerType(e.target.value as 'employee' | 'supplier' | '')}
+                                >
+                                    <option value="">未指定</option>
+                                    <option value="employee">员工</option>
+                                    <option value="supplier">供应商</option>
+                                </Form.Select>
+                            </Form.Group>
+                        </Col>
+                        <Col md={6}>
+                            <Form.Group className="mb-3">
+                                <Form.Label>生产者</Form.Label>
+                                <Form.Control
+                                    type="text"
+                                    value={producer}
+                                    onChange={(e: ChangeEvent<HTMLInputElement>) => setProducer(e.target.value)}
+                                    placeholder="请输入生产者"
                                 />
                             </Form.Group>
                         </Col>

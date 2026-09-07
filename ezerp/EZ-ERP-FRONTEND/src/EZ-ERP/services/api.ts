@@ -367,7 +367,9 @@ export const inventoryRecordService = {
         producerType?: 'employee' | 'supplier' | '';
     }) => api.put(`/inventory-records/${id}`, recordData),
     sign: (id: string, signedBy: string) => api.patch(`/inventory-records/${id}/sign`, { signedBy }),
-    financeConfirm: (id: string, financeConfirmedBy: string) => api.patch(`/inventory-records/${id}/finance-confirm`, { financeConfirmedBy }),
+    financeConfirm: (id: string) => api.patch(`/inventory-records/${id}/finance-confirm`),
+    submitFinanceOpinion: (id: string, financeOpinion: string) =>
+        api.patch(`/inventory-records/${id}/finance-opinion`, { financeOpinion }),
     sizeQCCheck: (id: string, qcData: {
         qcUser: string;
         items: Array<{ itemId: string; quantity: number }>;

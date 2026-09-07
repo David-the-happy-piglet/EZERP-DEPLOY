@@ -80,6 +80,30 @@ const inventoryRecordSchema = new mongoose.Schema({
     financeConfirmedAt: {
         type: Date
     },
+    financeReviewStatus: {
+        type: String,
+        enum: ['pending', 'changes_requested', 'resubmitted', 'confirmed'],
+        default: 'pending'
+    },
+    financeOpinion: {
+        type: String,
+        trim: true,
+        maxlength: 2000
+    },
+    financeOpinionBy: {
+        type: String,
+        ref: 'User'
+    },
+    financeOpinionAt: {
+        type: Date
+    },
+    financeRevisionBy: {
+        type: String,
+        ref: 'User'
+    },
+    financeRevisionAt: {
+        type: Date
+    },
     producer: {
         type: String,
         trim: true

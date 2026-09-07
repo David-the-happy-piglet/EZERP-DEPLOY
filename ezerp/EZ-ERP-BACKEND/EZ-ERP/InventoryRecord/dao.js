@@ -179,11 +179,44 @@ class InventoryRecordDAO {
         try {
             return await InventoryRecord.findByIdAndUpdate(
                 id,
-                { financeConfirmed: true, financeConfirmedBy, financeConfirmedAt: new Date() },
-                { new: true }
+                {
+                    $set: {
+                        financeConfirmed: true,
+                        financeConfirmedBy,
+                        financeConfirmedAt: new Date(),
+                        financeReviewStatus: 'confirmed'
+                    }
+                },
+                { new: true, runValidators: true }
             );
         } catch (error) {
             throw new Error(`Error finance confirming inventory record: ${error.message}`);
+        }
+    }
+
+    async requestFinanceChanges(id, financeOpinionBy, financeOpinion) {
+        try {
+            return await InventoryRecord.findByIdAndUpdate(
+                id,
+                {
+                    $set: {
+                        financeConfirmed: false,
+                        financeReviewStatus: 'changes_requested',
+                        financeOpinion,
+                        financeOpinionBy,
+                        financeOpinionAt: new Date()
+                    },
+                    $unset: {
+                        financeConfirmedBy: 1,
+                        financeConfirmedAt: 1,
+                        financeRevisionBy: 1,
+                        financeRevisionAt: 1
+                    }
+                },
+                { new: true, runValidators: true }
+            );
+        } catch (error) {
+            throw new Error(`Error requesting finance changes: ${error.message}`);
         }
     }
 

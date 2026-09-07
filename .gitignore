@@ -1,3 +1,9 @@
 ezerp-backend.tar
 ezerp-frontend.tar
 ezerp/files/
+
+# macOS metadata
+.DS_Store
+
+# Locally exported Docker images
+release/
