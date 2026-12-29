@@ -15,9 +15,15 @@ import userRoutes from './EZ-ERP/Users/routes.js';
 import itemRoutes from './EZ-ERP/Items/routes.js';
 import inventoryRecordRoutes from './EZ-ERP/InventoryRecord/routes.js';
 import logRoutes from './EZ-ERP/Logs/routes.js';
+import machiningRoutes from './EZ-ERP/Machining/routes.js';
 import logMiddleware from './EZ-ERP/middleware/logMiddleware.js';
 
 dotenv.config();
+if (process.env.NODE_ENV === 'production') {
+    for (const key of ['MONGODB_URI', 'SESSION_SECRET']) {
+        if (!process.env[key]?.trim()) throw new Error(key + ' is required');
+    }
+}
 
 const app = express();
 
@@ -113,6 +119,7 @@ const startServer = async () => {
         app.use('/api/items', itemRoutes);
         app.use('/api/inventory-records', inventoryRecordRoutes);
         app.use('/api/logs', logRoutes);
+        app.use('/api/machining', machiningRoutes);
 
         // Debug endpoints (enable by setting DEBUG=true)
         if (process.env.DEBUG === 'true') {

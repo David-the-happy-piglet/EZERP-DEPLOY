@@ -1,0 +1,4 @@
+# Keep original bytes for SHA256SUMS.txt and the Windows installer.
+*.cmd -text whitespace=cr-at-eol
+*.yml -text whitespace=cr-at-eol
+*.txt -text whitespace=cr-at-eol

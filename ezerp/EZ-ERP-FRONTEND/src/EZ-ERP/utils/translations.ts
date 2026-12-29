@@ -1,3 +1,5 @@
+import type { UserRole } from './roles';
+
 export const getOrderStatusDisplay = (status: string) => {
     switch (status) {
         case 'BIDDING': return '投标中';
@@ -21,22 +23,22 @@ export const getPaymentStatusDisplay = (status: string) => {
     }
 };
 
-export const getRoleDisplay = (role: string) => {
-    switch (role) {
-        case 'ADMIN': return '管理员';
-        case 'ASSISTANT': return '助理';
-        case 'MKT': return '营销';
-        case 'PMANAGER': return '生产经理';
-        case 'CUTTING': return '线切割';
-        case 'MACHINING': return '机加工';
-        case 'QC': return '质检';
-        case 'PLATING': return '电镀';
-        case 'TEMPERING': return '热处理';
-        case 'FINANCE': return '财务';
-        case 'HR': return '人力资源';
-        case 'INVENTORY': return '仓库管理';
-        case 'OTHER': return '其他';
-        case 'GUEST': return '访客';
-        default: return role;
-    }
+const roleLabels: Record<UserRole, string> = {
+    ADMIN: '管理员',
+    ASSISTANT: '助理',
+    MKT: '营销',
+    PMANAGER: '项目经理',
+    CUTTING: '线切割',
+    MACHINING: '机加工',
+    QC: '质检',
+    PLATING: '电镀',
+    TEMPERING: '热处理',
+    FINANCE: '财务',
+    HR: '人力资源',
+    INVENTORY: '仓库管理',
+    OTHER: '其他',
+    GUEST: '访客',
 };
+
+export const getRoleDisplay = (role: string) =>
+    Object.prototype.hasOwnProperty.call(roleLabels, role) ? roleLabels[role as UserRole] : role;

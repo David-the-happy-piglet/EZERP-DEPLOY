@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button, Card, Form, Row, Col, Alert, Table, Modal, Badge } from 'react-bootstrap';
@@ -5,11 +6,6 @@ import { orderService, customerService, itemService, messageService } from '../s
 import type { Order, Customer, Item } from '../types';
 import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 const shiftVersion = (value: string | undefined, delta: number) => {
     const current = parseInt(normalizeVersion(value).replace('V', ''), 10) || 1;
@@ -777,8 +773,8 @@ export default function OrderEdit() {
                                         </Button>
                                         <Form.Control
                                             type="text"
-                                            value={normalizeVersion(newItem.version)}
-                                            onChange={(e) => setNewItem({ ...newItem, version: normalizeVersion(e.target.value) })}
+                                            value={newItem.version ?? ''} placeholder="V1"
+                                            onChange={(e) => setNewItem({ ...newItem, version: e.target.value })}
                                         />
                                         <Button
                                             variant="outline-secondary"

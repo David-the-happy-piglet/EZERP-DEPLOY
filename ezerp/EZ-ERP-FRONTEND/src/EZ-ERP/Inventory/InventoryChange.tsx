@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect, ChangeEvent } from 'react';
 import { Card, Button, Form, Alert, Spinner, Table, Container, Row, Col } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
@@ -34,11 +35,6 @@ interface MaterialBatchRow {
     size: string;
     weight: number;
 }
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function InventoryChange({ type, onBack }: InventoryChangeProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -358,8 +354,12 @@ export default function InventoryChange({ type, onBack }: InventoryChangeProps) 
                                         <Form.Select value={producer} onChange={(e) => setProducer(e.target.value)} disabled={!producerType}>
                                             <option value="">请选择</option>
                                             {(producerType === 'employee' ? users : suppliers).map(person => (
-                                                <option key={person._id || person.username} value={person.username || person.CompanyNickname || person.companyName}>
-                                                    {person.username || person.CompanyNickname || person.companyName}
+                                                <option key={person._id || person.username} value={producerType === 'employee' && (person.lastName || person.firstName)
+                                                        ? (person.lastName || '') + (person.firstName || '') + '（' + person.username + '）'
+                                                        : person.username || person.CompanyNickname || person.companyName}>
+                                                    {producerType === 'employee' && (person.lastName || person.firstName)
+                                                        ? (person.lastName || '') + (person.firstName || '') + '（' + person.username + '）'
+                                                        : person.username || person.CompanyNickname || person.companyName}
                                                 </option>
                                             ))}
                                         </Form.Select>

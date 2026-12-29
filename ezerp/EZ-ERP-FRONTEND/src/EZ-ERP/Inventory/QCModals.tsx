@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import React, { useState, useEffect, ChangeEvent } from 'react';
 import { Modal, Button, Table, Form, Alert, Spinner, Row, Col } from 'react-bootstrap';
 import { inventoryRecordService } from '../services/api';
@@ -66,11 +67,6 @@ interface RejectedItem {
     rejectedQuantity: number;
     reason: string;
 }
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 // --- Size QC Perform Modal Component ---
 interface SizeQCPerformModalProps {

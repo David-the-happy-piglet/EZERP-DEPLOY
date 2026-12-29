@@ -70,7 +70,9 @@ router.post('/', verifySession, async (req, res) => {
 router.put('/:id', verifySession, async (req, res) => {
     try {
         const userId = req.params.id;
-        const updateData = req.body;
+        const { firstName, lastName, role, password } = req.body;
+        const updateData = { firstName, lastName };
+        const manager = [UserRole.ADMIN, UserRole.HR].includes(req.session.user.role);
 
         // Check if user is admin, HR, or updating their own profile
         if (req.session.user.role !== UserRole.ADMIN &&
@@ -80,8 +82,13 @@ router.put('/:id', verifySession, async (req, res) => {
         }
 
         // Don't allow updating password through this route
-        if (updateData.password) {
+        if (password) {
             return res.status(400).json({ message: 'Use change-password route to update password' });
+        }
+        if (role !== undefined) {
+            if (!manager) return res.status(403).json({ message: '无权修改用户角色' });
+            if (!Object.values(UserRole).includes(role)) return res.status(400).json({ message: '无效角色' });
+            updateData.role = role;
         }
 
         const updatedUser = await UserDAO.updateUser(userId, updateData);
@@ -89,7 +96,8 @@ router.put('/:id', verifySession, async (req, res) => {
             return res.status(404).json({ message: 'User not found' });
         }
 
-        res.json(updatedUser);
+        const { _id, username } = updatedUser;
+        res.json({ _id, username, firstName: updatedUser.firstName, lastName: updatedUser.lastName, role: updatedUser.role });
     } catch (error) {
         res.status(500).json({ message: 'Error updating user' });
     }

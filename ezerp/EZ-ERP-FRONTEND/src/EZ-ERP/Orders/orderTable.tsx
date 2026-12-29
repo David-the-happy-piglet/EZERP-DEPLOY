@@ -1,3 +1,8 @@
+import { chinaDay, isOverdue, orderDate } from '../utils/businessDate';
+import { useSelector } from 'react-redux';
+import { Link } from 'react-router-dom';
+import type { RootState } from '../store';
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect, useRef, ChangeEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Table, Button, Form, Alert, Modal, Spinner, Row, Col, Badge } from 'react-bootstrap';
@@ -9,11 +14,6 @@ type SortField = 'orderNumber' | 'dueDate' | 'receivedDate' | 'createdAt' | 'sta
 type SortDirection = 'asc' | 'desc';
 const PAGE_SIZE = 30;
 
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
-
 interface OrderTableProps {
     onOrderClick: (orderNumber: string) => void;
     onEditOrder: (orderNumber: string) => void;
@@ -23,6 +23,8 @@ interface OrderTableProps {
 
 export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, canManageOrders }: OrderTableProps) {
     const location = useLocation();
+    const operator = useSelector((state: RootState) => state.accountReducer.currentUser?.role === 'MACHINING');
+    const year = new URLSearchParams(location.search).get('year');
     const [orders, setOrders] = useState<Order[]>([]);
     const [filteredOrders, setFilteredOrders] = useState<Order[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
@@ -44,9 +46,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
     useEffect(() => {
         const queryParams = new URLSearchParams(location.search);
         const status = queryParams.get('status');
-        if (status) {
-            setStatusFilter(status);
-        }
+        setStatusFilter(status || '');
     }, [location.search]);
 
     useEffect(() => {
@@ -56,14 +56,17 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
     useEffect(() => {
         let filtered = [...orders];
 
-        // Apply search filter
-        if (searchTerm.trim() !== '') {
-            const term = searchTerm.toLowerCase();
+        if (year) filtered = filtered.filter(order => order.createdAt && Number.isFinite(Date.parse(order.createdAt))
+            && chinaDay(new Date(order.createdAt)).slice(0, 4) === year);
+        const term = searchTerm.trim().toLowerCase();
+        if (term) {
             filtered = filtered.filter(order =>
-                order.orderNumber.toLowerCase().includes(term) ||
-                (order.customer?.companyName || '').toLowerCase().includes(term) ||
-            ((order.customer as any)?.CompanyNickname || '').toLowerCase().includes(term) ||
-                order.description.toLowerCase().includes(term)
+                [order.orderNumber, order.customer?.companyName, order.customer?.CompanyNickname, order.description,
+                    ...(order.items || []).flatMap(item => {
+                        const product = typeof item.itemId === 'object' ? item.itemId : undefined;
+                        return [item.itemName || product?.name, item.designNumber || product?.designNumber,
+                            normalizeVersion(item.version || product?.version)];
+                    })].some(value => value?.toLowerCase().includes(term))
             );
         }
 
@@ -116,7 +119,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
 
         setFilteredOrders(filtered);
         setCurrentPage(1);
-    }, [searchTerm, statusFilter, sortField, sortDirection, orders]);
+    }, [searchTerm, statusFilter, sortField, sortDirection, orders, year]);
 
     const fetchOrders = async () => {
         try {
@@ -130,7 +133,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                     ...order,
                     customer: customer ? {
                         _id: customer._id || '',
-                        companyName: customer.companyName || 'Unknown',
+                        companyName: customer.companyName || '未关联客户',
                         CompanyNickname: customer.CompanyNickname || '',
                         name: customer.name || '',
                         department: customer.department || '',
@@ -139,7 +142,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                         address: customer.address || ''
                     } : {
                         _id: typeof order.customerId === 'string' ? order.customerId : order.customerId?._id || '',
-                        companyName: 'Unknown',
+                        companyName: '未关联客户',
                         CompanyNickname: '',
                         name: '',
                         department: '',
@@ -153,7 +156,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
             setFilteredOrders(transformedOrders as Order[]);
             setLoading(false);
         } catch (err: any) {
-            setError(err.response?.data?.message || 'Failed to fetch orders');
+            setError(err.response?.data?.message || '加载订单失败');
             setLoading(false);
         }
     };
@@ -211,7 +214,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
     const paginatedOrders = filteredOrders.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     if (loading && orders.length === 0) {
-        return <div className="container mt-4">Loading...</div>;
+        return <div className="container mt-4">正在加载订单…</div>;
     }
 
     if (error) {
@@ -223,8 +226,11 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
     }
 
     return (
-        <div className="container mt-4">
-            <div className="d-flex justify-content-between align-items-center mb-4">
+        <div className="erp-orders">
+            <div className="erp-filter">
+                <span>共 {filteredOrders.length} 份订单</span>
+                {year && <Link to={statusFilter ? '?status=' + encodeURIComponent(statusFilter) : '/EZERP/Orders'} replace>
+                    {year} 年 · 查看所有年份</Link>}
                 {canManageOrders && (
                     <div className="d-flex gap-2">
                     <Button variant="primary" onClick={onCreateOrder}>
@@ -348,7 +354,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                     <Form.Group>
                 <Form.Control
                     type="text"
-                            placeholder="搜索订单 (订单号、客户名称、产品名称、描述)..."
+                            aria-label="搜索订单" placeholder="搜索订单号、客户、产品、图号、版本或描述"
                     value={searchTerm}
                             onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchTerm(e.target.value)}
                 />
@@ -357,7 +363,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                 <Col md={4}>
                     <Form.Group>
                         <Form.Select
-                            value={statusFilter}
+                            aria-label="订单状态" value={statusFilter}
                             onChange={(e: ChangeEvent<HTMLSelectElement>) => setStatusFilter(e.target.value)}
                         >
                             <option value="">所有状态</option>
@@ -373,53 +379,38 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                 </Col>
             </Row>
 
-            <Table striped bordered hover responsive>
+            <Table hover responsive className="erp-records">
                 <thead>
                     <tr>
-                        <th
-                            onClick={() => handleSort('orderNumber')}
-                            style={{ cursor: 'pointer' }}
-                        >
-                            订单号{getSortIcon('orderNumber')}
-                        </th>
+                        <th aria-sort={sortField !== 'orderNumber' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('orderNumber')}>订单号{getSortIcon('orderNumber')}</button>
+                                    </th>
                         <th>客户</th>
                         <th>商品</th>
-                        <th
-                            onClick={() => handleSort('status')}
-                            style={{ cursor: 'pointer' }}
-                        >
-                            状态{getSortIcon('status')}
-                        </th>
-                        <th
-                            onClick={() => handleSort('shippingProgress')}
-                            style={{ cursor: 'pointer' }}
-                        >
-                            发货进度{getSortIcon('shippingProgress')}
-                        </th>
-                        <th
-                            onClick={() => handleSort('receivedDate')}
-                            style={{ cursor: 'pointer' }}
-                        >
-                            下单日期{getSortIcon('receivedDate')}
-                        </th>
-                        <th
-                            onClick={() => handleSort('dueDate')}
-                            style={{ cursor: 'pointer' }}
-                        >
-                            交付日期{getSortIcon('dueDate')}
-                        </th>
-                        {canManageOrders && <th className="text-center">操作</th>}
+                        <th aria-sort={sortField !== 'status' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('status')}>状态{getSortIcon('status')}</button>
+                                    </th>
+                        <th aria-sort={sortField !== 'shippingProgress' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('shippingProgress')}>发货进度{getSortIcon('shippingProgress')}</button>
+                                    </th>
+                        <th aria-sort={sortField !== 'receivedDate' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('receivedDate')}>下单日期{getSortIcon('receivedDate')}</button>
+                                    </th>
+                        <th aria-sort={sortField !== 'dueDate' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('dueDate')}>交付日期{getSortIcon('dueDate')}</button>
+                                    </th>
+                        {(canManageOrders || operator) && <th className="text-center">操作</th>}
                     </tr>
                 </thead>
                 <tbody>
                     {filteredOrders.length === 0 ? (
                         <tr>
-                            <td colSpan={canManageOrders ? 8 : 7} className="text-center">没有找到匹配的订单</td>
+                            <td colSpan={canManageOrders || operator ? 8 : 7} className="text-center">没有找到匹配的订单</td>
                         </tr>
                     ) : (
                         paginatedOrders.map((order: Order) => (
                         <tr key={order._id}>
-                            <td>
+                            <td data-label="订单号">
                                 <Button
                                     variant="link"
                                         className="p-0 fw-bold text-decoration-none"
@@ -428,8 +419,8 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                                     {order.orderNumber}
                                 </Button>
                             </td>
-                            <td>{(order.customer as any)?.CompanyNickname || order.customer?.companyName || 'Unknown'}</td>
-                            <td>
+                            <td data-label="客户">{(order.customer as any)?.CompanyNickname || order.customer?.companyName || 'Unknown'}</td>
+                            <td data-label="商品">
                                     <ul className="list-unstyled mb-0 small">
                                     {order.items.map((item: Order['items'][0], index: number) => (
                                         <li key={index}>
@@ -439,7 +430,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                                     ))}
                                 </ul>
                             </td>
-                                <td>
+                                <td data-label="状态">
                                     <Badge bg={
                                         order.status === 'COMPLETED' ? 'success' :
                                         order.status === 'CANCELLED' ? 'secondary' :
@@ -449,7 +440,7 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                                         {getOrderStatusDisplay(order.status)}
                                     </Badge>
                                 </td>
-                                <td className="text-center">
+                                <td data-label="发货进度" className="text-center">
                                     <Button
                                         variant="link"
                                         className="p-0 text-decoration-none fw-bold"
@@ -458,12 +449,14 @@ export default function OrderTable({ onOrderClick, onEditOrder, onCreateOrder, c
                                         {calculateShippingProgress(order)}%
                                     </Button>
                                 </td>
-                                <td>{order.receivedDate ? new Date(order.receivedDate).toLocaleDateString() : new Date(order.createdAt).toLocaleDateString()}</td>
-                                <td className={new Date(order.dueDate) < new Date() && order.status !== 'COMPLETED' ? 'text-danger fw-bold' : ''}>
-                                    {new Date(order.dueDate).toLocaleDateString()}
+                                <td data-label="下单日期">{orderDate(order.receivedDate || order.createdAt)}</td>
+                                <td data-label="交付日期" className={isOverdue(order) ? 'text-danger fw-bold' : ''}>
+                                    {orderDate(order.dueDate)}
                                 </td>
+                                {operator && <td data-label="操作">{order.status !== 'CANCELLED' && <Link className="btn btn-sm btn-outline-primary text-nowrap"
+                                    to={'/EZERP/Machining?order=' + encodeURIComponent(order.orderNumber)}>报工</Link>}</td>}
                                 {canManageOrders && (
-                                    <td className="text-center">
+                                    <td data-label="操作" className="text-center">
                                         <Button
                                             variant="outline-primary"
                                             size="sm"

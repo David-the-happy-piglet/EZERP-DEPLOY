@@ -1,0 +1,33 @@
+.erp-login { min-height: 100dvh; display: grid; grid-template-columns: 51% 49%; background: white; }
+.login-art {
+    display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+    position: relative; isolation: isolate; overflow: hidden; padding: clamp(34px, 5vw, 90px);
+    color: white; letter-spacing: .08em;
+    background: radial-gradient(ellipse at 65% 40%, #185794, transparent 68%), linear-gradient(150deg, #0a203b, #0b3158 65%, #081f3a);
+}
+.login-art::before { content: ''; position: absolute; inset: 0; z-index: -1;
+    background-image: linear-gradient(#99e3ff10 1px, transparent 1px), linear-gradient(90deg, #99e3ff10 1px, transparent 1px);
+    background-size: 36px 36px; mask-image: linear-gradient(transparent, #000 26%, #000 72%, transparent);
+}
+.login-art img { width: 112%; max-width: 750px; max-height: 62vh; object-fit: contain; align-self: center; margin: 24px 0; }
+.login-art > div { color: #d7e9f7; font-size: 15px; }
+.login-body { display: grid; place-items: center; padding: clamp(24px, 6vw, 96px); }
+.login-body form { width: min(380px, 100%); }
+.login-body h1 { font-size: 30px; font-weight: 700; letter-spacing: .035em; }
+.login-body p { color: var(--muted); margin: 12px 0 36px; font-size: 15px; }
+.login-body label { font-size: 14px; font-weight: 600; }
+.login-field { display: flex; gap: 12px; align-items: center; padding: 0 12px 0 16px; border: 1px solid #cdd8e5; border-radius: 9px; margin-bottom: 22px; color: var(--muted); }
+.login-field > svg { font-size: 18px; flex: none; }
+.login-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px #2064ee16; }
+.login-field input { outline: none; border: 0; padding: 13px 0; flex: 1; min-width: 0; color: var(--ink); }
+.login-body .btn { min-height: 50px; margin-top: 12px; font-weight: 600; border-radius: 9px; box-shadow: 0 5px 15px #1b61d92b; }
+.login-body .btn svg { margin-left: 10px; }
+.login-error { font-size: 14px; color: #ae352f; }
+@media (max-width: 760px) {
+    .erp-login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .login-art { padding: 28px; gap: 28px; }
+    .login-art img { width: 200px; position: absolute; top: -10px; right: -55px; z-index: -1; opacity: .53; }
+    .login-art > div { font-size: 13px; }
+    .login-body { align-items: start; padding-top: clamp(36px, 9vh, 85px); }
+    .login-body h1 { font-size: 25px; }
+}

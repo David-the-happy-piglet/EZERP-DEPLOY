@@ -1,6 +1,14 @@
 import { createSlice } from "@reduxjs/toolkit";
+export interface SessionUser {
+    id: string;
+    username: string;
+    firstName: string;
+    lastName: string;
+    role: string;
+}
 const initialState = {
-    currentUser: null,
+    currentUser: null as SessionUser | null,
+    checked: false,
 };
 const accountSlice = createSlice({
     name: "account",
@@ -8,6 +16,7 @@ const accountSlice = createSlice({
     reducers: {
         setCurrentUser: (state, action) => {
             state.currentUser = action.payload;
+            state.checked = true;
         },
     },
 });

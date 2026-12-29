@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect } from 'react';
 import { Modal, Button, Form, Table, Alert, Spinner, Row, Col } from 'react-bootstrap';
 import { itemService } from '../services/api';
@@ -9,11 +10,6 @@ interface AddItemStatusModalProps {
     onSuccess: (newItem: Item) => void;
     existingItems: Item[];
 }
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function AddItemStatusModal({ show, onClose, onSuccess, existingItems }: AddItemStatusModalProps) {
     const [searchTerm, setSearchTerm] = useState('');

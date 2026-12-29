@@ -1,0 +1,4 @@
+6e7e8bb652cbb755c70483b196b5f5f2220bf1f7e9c5d07898f22f0aa29697f5  huaneng-erp-v3.5-kpi-20261226-amd64.tar.gz
+9fbcb819fc686cfd733a06a583de049a048e1b5e887013da0b4e9efbaf41e62e  Import-Images.cmd
+f6b9b49e538fc49b8550387023e60f39f4b23d5a1f9a888a4f2f3fcd5913aa43  docker-compose.huaneng-windows.yml
+fa9fdc7b287a02e2204f722bed0d90eb01f736f459608dae9f4535b9b3eb8a7b  部署说明.txt

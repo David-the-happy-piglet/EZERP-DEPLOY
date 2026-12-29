@@ -1,0 +1,43 @@
+﻿华能 ERP V3.5 机加工考核试运行版
+Windows x64 镜像包    2026-12-26
+
+适用环境
+本包配合华能现有的 Windows 部署使用。适用于 Intel 或 AMD 的 64 位 Windows 电脑，Docker Desktop 使用 Linux 容器，Docker Compose 使用 v2。镜像平台为 linux/amd64。
+如服务器只能运行 Windows 原生容器（windows/amd64），请勿使用本包。
+
+一、只导入镜像
+1. 启动 Docker Desktop，完整解压 ZIP。保留同一文件夹里的 .tar.gz，不必再次解压。
+2. 双击 Import-Images.cmd。它检查 Docker 服务端平台和镜像包 SHA-256，再导入前端、后端镜像。出现 SUCCESS 即已导入。
+3. 导入后即可关闭窗口。此时原 ERP 仍按原版本运行。若只需要复制或导入镜像，到此即可。
+
+也可以在解压目录内用 PowerShell 手动检查和导入。
+
+docker version --format "{{.Server.Os}}/{{.Server.Arch}}"
+Get-FileHash .\huaneng-erp-v3.5-kpi-20261226-amd64.tar.gz -Algorithm SHA256
+
+第一条应显示 linux/amd64。第二条的哈希应与 SHA256SUMS.txt 中同名文件一致。核对后再执行下面的命令。
+
+docker load -i .\huaneng-erp-v3.5-kpi-20261226-amd64.tar.gz
+docker image inspect --format "{{.Os}}/{{.Architecture}}" huaneng-ezerp-frontend:v3.5-kpi-20261226-amd64 huaneng-ezerp-backend:v3.5-kpi-20261226-amd64
+
+二、决定更新现有 ERP 时
+1. 在维护窗口先备份 MongoDB、原 .env、原 Compose 配置和 files 目录，保留原镜像。确认原容器内 /usr/src/app/files 下的附件在宿主机 files 下也能找到。若只有容器内有附件，先另行导出并核对，再更换容器。
+2. 仅将 docker-compose.huaneng-windows.yml 复制到原 docker-compose.windows.yml 所在的部署目录。在该目录打开 PowerShell。使用原部署相同的 Docker 上下文和 Compose 项目名。原来若用过 -p 参数，下面的命令也要沿用。
+3. 保留原 .env 中的 MONGODB_URI、SESSION_SECRET、端口、站点和 Cookie 设置。确认 MongoDB 已运行。沿用原有账号登录。包内无数据库镜像、业务数据、附件、密码或 .env。
+4. 先检查配置。报错时先核对部署目录和环境变量。
+
+docker compose -f docker-compose.huaneng-windows.yml config --quiet
+
+5. 确认旧服务已备份、允许短时中断后，再执行更新。若提示容器名冲突，请核对原 Compose 项目名和所属目录，不要强删旧容器。
+
+docker compose -f docker-compose.huaneng-windows.yml up -d --no-build --pull never backend frontend
+docker compose -f docker-compose.huaneng-windows.yml ps
+
+6. 打开原 ERP 地址，刷新后重新登录。抽查人员职务、旧订单图号与版本、历史附件和机加工考核入口。后续管理新版请继续使用本包的 Compose 文件。
+
+三、回退应用
+本包使用独立版本标签，保留原 ezerp-frontend:latest 和 ezerp-backend:latest。若原环境使用项目自带的 docker-compose.windows.yml 且旧镜像仍在，可在同一目录、同一项目下执行下列命令恢复原应用。
+
+docker compose -f docker-compose.windows.yml up -d --no-build --pull never backend frontend
+
+回退应用不会撤销数据库写入。不要删除原数据卷。需要还原数据时按现场备份流程处理。

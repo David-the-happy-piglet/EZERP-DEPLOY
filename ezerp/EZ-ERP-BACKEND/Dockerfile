@@ -11,13 +11,10 @@ RUN apk add --no-cache bash
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-# Copy source code
-COPY . .
-
-# fileStorage.js stores uploads under EZ-ERP/files.
-RUN mkdir -p /usr/src/app/EZ-ERP/files/orders \
-    /usr/src/app/EZ-ERP/files/items \
-    /usr/src/app/EZ-ERP/files/inventory_records
+# Match the Windows image. Keep both existing upload mount paths usable.
+COPY app.js ./
+COPY EZ-ERP ./EZ-ERP
+RUN mkdir -p files/orders files/items files/inventory_records && ln -s ../files EZ-ERP/files
 
 # Expose port
 EXPOSE 3000

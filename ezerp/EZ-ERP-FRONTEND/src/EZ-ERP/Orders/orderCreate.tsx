@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Form, Card, Row, Col, Alert, Table, Modal, Badge } from 'react-bootstrap';
@@ -12,11 +13,6 @@ const getItemTypeLabel = (type: string) => {
         'SEMI_PRODUCT': '半成品'
     };
     return typeMap[type] || type;
-};
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
 };
 
 const shiftVersion = (value: string | undefined, delta: number) => {
@@ -823,8 +819,8 @@ export default function OrderCreate() {
                                         </Button>
                                         <Form.Control
                                             type="text"
-                                            value={normalizeVersion(newItem.version)}
-                                            onChange={(e) => setNewItem({ ...newItem, version: normalizeVersion(e.target.value) })}
+                                            value={newItem.version ?? ''} placeholder="V1"
+                                            onChange={(e) => setNewItem({ ...newItem, version: e.target.value })}
                                         />
                                         <Button
                                             variant="outline-secondary"

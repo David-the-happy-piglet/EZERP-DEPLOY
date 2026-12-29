@@ -7,6 +7,12 @@ export const register = async (req, res) => {
     try {
         const { username, password, firstName, lastName, role } = req.body;
 
+        // A self-registered account must not grant itself access to employee records.
+        if (role && ![UserRole.MKT, UserRole.GUEST].includes(role)
+            && ![UserRole.ADMIN, UserRole.HR].includes(req.session?.user?.role)) {
+            return res.status(403).json({ message: '请由管理员或人力资源分配岗位' });
+        }
+
         // Validate required fields
         if (!username || !password || !firstName || !lastName) {
             return res.status(400).json({ error: 'Username, password, first name, and last name are required' });
@@ -64,13 +70,11 @@ export const login = async (req, res) => {
         // Check if user exists
         const user = await userDAO.getUserByUsername(username);
         if (!user) {
-            console.log('User not found:', username);
             return res.status(401).json({ message: 'Invalid credentials' });
         }
 
         // Check password (plain text comparison)
         if (password !== user.password) {
-            console.log('Invalid password for user:', username);
             return res.status(401).json({ message: 'Invalid credentials wrong password' });
         }
 
@@ -81,8 +85,6 @@ export const login = async (req, res) => {
             role: user.role
         };
 
-        console.log('Session after login:', req.session);
-        console.log('Session ID:', req.sessionID);
 
         // Return user info
         req.session.save((err) => {
@@ -91,7 +93,6 @@ export const login = async (req, res) => {
                 return res.status(500).json({ error: 'Session not saved' });
             }
 
-            console.log('Session saved successfully:', req.session);
 
             res.json({
                 user: {
@@ -112,11 +113,8 @@ export const login = async (req, res) => {
 // Get current user profile
 export const getProfile = async (req, res) => {
     try {
-        console.log('Session in getProfile:', req.session);
-        console.log('Session ID in getProfile:', req.sessionID);
 
         if (!req.session.user) {
-            console.log('No user in session');
             return res.status(401).json({ message: 'Not authenticated' });
         }
 

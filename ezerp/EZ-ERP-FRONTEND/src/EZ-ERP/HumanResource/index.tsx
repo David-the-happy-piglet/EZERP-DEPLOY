@@ -1,26 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Table, Button, Modal, Form, Alert, Row, Col, Card } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
-// 不依赖公共工具，直接在本页判断角色（兼容中英文）
-import { authService } from '../services/api';
+import type { RootState } from '../store';
+import { UserRole, hasAnyRole } from '../utils/roles';
+import { authService, requestError } from '../services/api';
 import { getRoleDisplay } from '../utils/translations';
 
-export enum UserRole {
-    ADMIN = 'ADMIN',
-    ASSISTANT = 'ASSISTANT',    
-    MKT = 'MKT',
-    PMANAGER = 'PMANAGER',
-    CUTTING = 'CUTTING',
-    MACHINING = 'MACHINING',
-    QC = 'QC',
-    PLATING = 'PLATING',
-    TEMPERING = 'TEMPERING',
-    FINANCE = 'FINANCE',
-    HR = 'HR',
-    INVENTORY = 'INVENTORY',
-    OTHER = 'OTHER',
-    GUEST = 'GUEST'
-}
+export { UserRole } from '../utils/roles';
 
 interface User {
     _id: string;
@@ -54,15 +40,8 @@ export default function HumanResource() {
         role: UserRole.GUEST
     });
 
-    const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
-    const canManageUsers = (() => {
-        const roleRaw = (currentUser?.role || '').trim();
-        const roleUpper = roleRaw.toUpperCase();
-        // 英文代码或中文展示都支持
-        if (roleUpper === 'ADMIN' || roleUpper === 'HR') return true;
-        if (roleRaw === '管理员' || roleRaw === '人力资源') return true;
-        return false;
-    })();
+    const currentUser = useSelector((state: RootState) => state.accountReducer.currentUser);
+    const canManageUsers = hasAnyRole(currentUser, UserRole.ADMIN, UserRole.HR);
 
     useEffect(() => {
         fetchUsers();
@@ -78,11 +57,11 @@ export default function HumanResource() {
 
         // Apply search filter
         if (searchTerm.trim() !== '') {
-            const term = searchTerm.toLowerCase();
+            const term = searchTerm.trim().toLowerCase();
             filtered = filtered.filter(user =>
                 user.username.toLowerCase().includes(term) ||
-                `${user.firstName} ${user.lastName}`.toLowerCase().includes(term) ||
-                user.role.toLowerCase().includes(term)
+                `${user.lastName}${user.firstName}`.toLowerCase().includes(term) ||
+                (user.role || '').toLowerCase().includes(term) || getRoleDisplay(user.role).includes(term)
             );
         }
 
@@ -94,12 +73,13 @@ export default function HumanResource() {
             const response = await authService.getAllUsers();
             setUsers(response.data as User[]);
             setFilteredUsers(response.data as User[]);
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Failed to fetch users');
+        } catch (err) {
+            setError(requestError(err, '人员列表加载失败'));
         }
     };
 
     const handleShowModal = (user?: User) => {
+        setError('');
         if (user) {
             setSelectedUser(user);
             setFormData({
@@ -123,6 +103,7 @@ export default function HumanResource() {
     };
 
     const handleCloseModal = () => {
+        setError('');
         setShowModal(false);
         setSelectedUser(null);
         setFormData({
@@ -138,11 +119,14 @@ export default function HumanResource() {
         e.preventDefault();
         try {
             if (selectedUser) {
-                const { password, ...updateData } = formData;
-                await authService.updateUser(selectedUser._id, updateData);
+                const { firstName, lastName, role } = formData;
+                await authService.updateUser(selectedUser._id, {
+                    firstName, lastName,
+                    ...(role !== selectedUser.role ? { role } : {})
+                });
             } else {
                 if (!formData.password) {
-                    setError('Password is required for new users');
+                    setError('新增用户需填写初始密码');
                     return;
                 }
                 await authService.createUser({
@@ -155,18 +139,18 @@ export default function HumanResource() {
             }
             fetchUsers();
             handleCloseModal();
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Operation failed');
+        } catch (err) {
+            setError(requestError(err, '保存失败，请核对账号信息'));
         }
     };
 
     const handleDelete = async (userId: string) => {
-        if (window.confirm('Are you sure you want to delete this user?')) {
+        if (window.confirm('确定删除该账号？此操作无法撤销。')) {
             try {
                 await authService.deleteUser(userId);
                 fetchUsers();
-            } catch (err: any) {
-                setError(err.response?.data?.message || 'Failed to delete user');
+            } catch (err) {
+                setError(requestError(err, '删除账号失败'));
             }
         }
     };
@@ -178,37 +162,24 @@ export default function HumanResource() {
                     <h2 className="mb-0">用户管理</h2>
                 </Card.Header>
                 <Card.Body className="overflow-auto">
-                    {error && <Alert variant="danger" className="mb-3">{error}</Alert>}
+                    {error && !showModal && <Alert variant="danger" className="mb-3">{error}</Alert>}
 
-                    <div className="d-flex justify-content-between align-items-center mb-3">
-                        <div className="d-flex gap-2">
+                    <div className="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+                        <div className="d-flex flex-wrap gap-2">
                             <Form.Control
                                 type="text"
-                                placeholder="按用户名、姓名或角色搜索..."
+                                placeholder="搜索用户名、姓名或角色" aria-label="搜索人员"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 style={{ width: '300px' }}
                             />
                             <Form.Select
-                                value={selectedRole}
+                                aria-label="按角色筛选" value={selectedRole}
                                 onChange={(e) => setSelectedRole(e.target.value as UserRole | 'ALL')}
                                 style={{ width: '200px' }}
                             >
                                 <option value="ALL">所有角色</option>
-                                <option value={UserRole.ADMIN}>管理员</option>
-                                <option value={UserRole.ASSISTANT}>助理</option>
-                                <option value={UserRole.MKT}>营销</option>
-                                <option value={UserRole.PMANAGER}>项目经理</option>
-                                <option value={UserRole.CUTTING}>线切割</option>
-                                <option value={UserRole.MACHINING}>机加工</option>
-                                <option value={UserRole.QC}>质检</option>
-                                <option value={UserRole.PLATING}>电镀</option>
-                                <option value={UserRole.TEMPERING}>热处理</option>
-                                <option value={UserRole.FINANCE}>财务</option>
-                                <option value={UserRole.HR}>人力资源</option>
-                                <option value={UserRole.INVENTORY}>仓库管理</option>
-                                <option value={UserRole.OTHER}>其他</option>
-                                <option value={UserRole.GUEST}>访客</option>
+                                {Object.values(UserRole).map(role => <option key={role} value={role}>{getRoleDisplay(role)}</option>)}
                             </Form.Select>
                         </div>
                         {canManageUsers && (
@@ -218,8 +189,8 @@ export default function HumanResource() {
                         )}
                     </div>
 
-                    <div className="table-responsive">
-                        <Table striped bordered hover>
+                    <div className="erp-table-wrap">
+                        <Table hover responsive className="erp-records">
                             <thead>
                                 <tr>
                                     <th>用户名</th>
@@ -231,21 +202,23 @@ export default function HumanResource() {
                             <tbody>
                                 {filteredUsers.map(user => (
                                     <tr key={user._id}>
-                                        <td>{user.username}</td>
-                                        <td>{`${user.firstName} ${user.lastName}`}</td>
-                                        <td>{getRoleDisplay(user.role)}</td>
+                                        <td data-label="用户名">{user.username}</td>
+                                        <td data-label="姓名">{`${user.lastName}${user.firstName}`}</td>
+                                        <td data-label="角色">{getRoleDisplay(user.role)}</td>
                                         {canManageUsers && (
-                                            <td>
-                                                <Button variant="info" size="sm" className="me-2" onClick={() => handleShowModal(user)}>
+                                            <td data-label="操作">
+                                                <Button variant="outline-primary" size="sm" className="me-2" onClick={() => handleShowModal(user)}>
                                                     编辑
                                                 </Button>
-                                                <Button variant="danger" size="sm" onClick={() => handleDelete(user._id)}>
+                                                <Button variant="outline-danger" size="sm" onClick={() => handleDelete(user._id)}>
                                                     删除
                                                 </Button>
                                             </td>
                                         )}
                                     </tr>
                                 ))}
+                                {filteredUsers.length === 0 && <tr><td colSpan={canManageUsers ? 4 : 3}
+                                    className="text-center text-muted">没有符合条件的账号</td></tr>}
                             </tbody>
                         </Table>
                     </div>
@@ -257,10 +230,11 @@ export default function HumanResource() {
                     <Modal.Title>{selectedUser ? '编辑用户' : '创建新用户'}</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
+                    {error && <Alert variant="danger">{error}</Alert>}
                     <Form onSubmit={handleSubmit}>
                         <Row>
                             <Col md={6}>
-                                <Form.Group className="mb-3">
+                                <Form.Group className="mb-3" controlId="user-username">
                                     <Form.Label>用户名</Form.Label>
                                     <Form.Control
                                         type="text"
@@ -271,22 +245,22 @@ export default function HumanResource() {
                                     />
                                 </Form.Group>
                             </Col>
-                            <Col md={6}>
-                                <Form.Group className="mb-3">
-                                    <Form.Label>密码</Form.Label>
+                            {!selectedUser && <Col md={6}>
+                                <Form.Group className="mb-3" controlId="user-initial-password">
+                                    <Form.Label>初始密码</Form.Label>
                                     <Form.Control
                                         type="password"
                                         value={formData.password}
                                         onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                                        required={!selectedUser}
+                                        required autoComplete="new-password"
                                     />
                                 </Form.Group>
-                            </Col>
+                            </Col>}
                         </Row>
 
                         <Row>
                             <Col md={6}>
-                                <Form.Group className="mb-3">
+                                <Form.Group className="mb-3" controlId="user-first">
                                     <Form.Label>名</Form.Label>
                                     <Form.Control
                                         type="text"
@@ -297,7 +271,7 @@ export default function HumanResource() {
                                 </Form.Group>
                             </Col>
                             <Col md={6}>
-                                <Form.Group className="mb-3">
+                                <Form.Group className="mb-3" controlId="user-last">
                                     <Form.Label>姓</Form.Label>
                                     <Form.Control
                                         type="text"
@@ -311,27 +285,14 @@ export default function HumanResource() {
 
                         <Row>
                             <Col md={6}>
-                                <Form.Group className="mb-3">
+                                <Form.Group className="mb-3" controlId="user-role">
                                     <Form.Label>角色</Form.Label>
                                     <Form.Select
                                         value={formData.role}
                                         onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
                                         required
                                     >
-                                        <option value={UserRole.ADMIN}>管理员</option>
-                                        <option value={UserRole.ASSISTANT}>助理</option>
-                                        <option value={UserRole.MKT}>营销</option>
-                                        <option value={UserRole.PMANAGER}>项目经理</option>
-                                        <option value={UserRole.CUTTING}>线切割</option>
-                                        <option value={UserRole.MACHINING}>机加工</option>
-                                        <option value={UserRole.QC}>质检</option>
-                                        <option value={UserRole.PLATING}>电镀</option>
-                                        <option value={UserRole.TEMPERING}>热处理</option>
-                                        <option value={UserRole.FINANCE}>财务</option>
-                                        <option value={UserRole.HR}>人力资源</option>
-                                        <option value={UserRole.INVENTORY}>仓库管理</option>
-                                        <option value={UserRole.OTHER}>其他</option>
-                                        <option value={UserRole.GUEST}>访客</option>
+                                        {Object.values(UserRole).map(role => <option key={role} value={role}>{getRoleDisplay(role)}</option>)}
                                     </Form.Select>
                                 </Form.Group>
                             </Col>

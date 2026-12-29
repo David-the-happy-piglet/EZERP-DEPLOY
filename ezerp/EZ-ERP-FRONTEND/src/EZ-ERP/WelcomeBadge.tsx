@@ -4,10 +4,13 @@ import { setCurrentUser } from "./Account/reducer";
 import { hasAnyRole, Role } from "./utils/roles";
 import { useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { messageService } from "./services/api";
+import { FiCalendar, FiLogOut, FiMenu, FiVolume2 } from "react-icons/fi";
+import type { RootState } from "./store";
+import { getRoleDisplay } from "./utils/translations";
+import { authService, messageService } from "./services/api";
 
-export default function WelcomeBadge() {
-    const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
+export default function WelcomeBadge({ openMenu, menuOpen }: { openMenu: () => void; menuOpen: boolean }) {
+    const currentUser = useSelector((state: RootState) => state.accountReducer?.currentUser);
     const dispatch = useDispatch();
     const navigate = useNavigate();
 
@@ -19,23 +22,18 @@ export default function WelcomeBadge() {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
 
-    const getGreeting = () => {
-        const hour = new Date().getHours();
-        //console.log(hour)
-        if (6 < hour && hour < 12) {
-            return "早上好";
-        } else if ((12 < hour || hour == 12) && hour < 18) {
-            return "下午好";
-        } else if ((18 < hour || hour == 18) && hour < 22) {
-            return "晚上好";
-        } else {
-            return "晚安";
+    const [leaving, setLeaving] = useState(false);
+    const [logoutError, setLogoutError] = useState(false);
+    const logout = async () => {
+        setLeaving(true);
+        try {
+            await authService.logout();
+            dispatch(setCurrentUser(null));
+            navigate("/Login", { replace: true });
+        } catch {
+            setLeaving(false);
+            setLogoutError(true);
         }
-    };
-
-    const logout = () => {
-        dispatch(setCurrentUser(null));
-        navigate("/Login");
     };
 
     const openAnnouncementModal = () => {
@@ -47,8 +45,8 @@ export default function WelcomeBadge() {
     };
 
     const handleSubmitAnnouncement = async () => {
-        if (!announcementTitle || !announcementContent) {
-            setError("Please provide both title and content for your announcement");
+        if (!currentUser || !announcementTitle.trim() || !announcementContent.trim()) {
+            setError("请填写公告标题和内容");
             return;
         }
 
@@ -67,7 +65,7 @@ export default function WelcomeBadge() {
             // Could add a success message or notification here
         } catch (err) {
             console.error("Failed to create announcement:", err);
-            setError("Failed to create announcement. Please try again.");
+            setError("公告发布失败，请重试。");
             setLoading(false);
         }
     };
@@ -76,28 +74,32 @@ export default function WelcomeBadge() {
         return null; // Don't show anything if user is not logged in
     }
 
+    const name = [currentUser.lastName, currentUser.firstName].filter(Boolean).join('') || currentUser.username;
     return (
         <div className="ezerp-welcome-badge">
-            <h1>{getGreeting()}, {currentUser.firstName}</h1>
-
-            <div className="signout-container">
-                {hasAnyRole(currentUser, Role.ADMIN) && (
-                    <Button
-                        onClick={openAnnouncementModal}
-                        className="btn-sm btn-primary me-2"
-                    >
-                        发布公告
-                    </Button>
-                )}
-                <Button onClick={logout} id="ezerp-signout-btn" className="btn-sm btn-danger">
-                    登出
-                </Button>
+            <button className="erp-icon erp-menu" aria-label="打开菜单" aria-expanded={menuOpen}
+                aria-controls="ezerp-main-nav" onClick={openMenu}><FiMenu /></button>
+            <strong className="erp-company">江苏华能节能科技有限公司</strong>
+            <span className="erp-short">华能节能</span>
+            <div className="erp-actions">
+                <span className="erp-today"><FiCalendar />{new Date().toLocaleDateString('zh-CN', {
+                    timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short'
+                })}</span>
+                {hasAnyRole(currentUser, Role.ADMIN) && <button onClick={openAnnouncementModal}
+                    className="erp-announce" aria-label="发布公告"><FiVolume2 /><span>发布公告</span></button>}
+                <div className="erp-identity" title={currentUser.username}>
+                    <span aria-hidden="true">{(name).slice(0, 1)}</span>
+                    <div>{name}<small>{getRoleDisplay(currentUser.role)}</small></div>
+                </div>
+                <button id="ezerp-signout-btn" className="erp-icon" title="退出登录" aria-label="退出登录"
+                    disabled={leaving} onClick={logout}><FiLogOut /></button>
             </div>
+            {logoutError && <span className="erp-logout-error" role="alert">退出失败，请检查网络后重试。</span>}
 
             {/* Announcement Modal */}
             <Modal show={showAnnouncementModal} onHide={() => setShowAnnouncementModal(false)}>
                 <Modal.Header closeButton>
-                    <Modal.Title>Create Announcement</Modal.Title>
+                    <Modal.Title>发布公告</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
                     {error && <div className="alert alert-danger">{error}</div>}

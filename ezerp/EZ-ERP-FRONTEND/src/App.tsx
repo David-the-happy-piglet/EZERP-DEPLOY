@@ -4,19 +4,18 @@ import { Provider } from 'react-redux'
 import store from './EZ-ERP/store'
 import EZ_ERP from './EZ-ERP'
 import Login from './EZ-ERP/Login'
-import LandingPage from './LandingPage'
+import ProtectedRoute from './EZ-ERP/Login/ProtectedRoute'
 function App() {
   return (
     <HashRouter>
       <Provider store={store}>
         <div>
           <Routes>
-            <Route path="/" element={<Navigate to="/LandingPage" />} />
-            <Route path="/LandingPage" element={<LandingPage />} />
-            {/*             
-            <Route path="/EZERP/Overview" element={<EZ_ERP />} /> */}
+            <Route path="/" element={<Navigate to="/EZERP/Overview" replace />} />
+            <Route path="/LandingPage" element={<Navigate to="/EZERP/Overview" replace />} />
             <Route path="/Login" element={<Login />} />
-            <Route path="/EZERP/*" element={<EZ_ERP />} />
+            <Route path="/EZERP/*" element={<ProtectedRoute><EZ_ERP /></ProtectedRoute>} />
+            <Route path="*" element={<Navigate to="/EZERP/Overview" replace />} />
           </Routes>
         </div>
       </Provider>

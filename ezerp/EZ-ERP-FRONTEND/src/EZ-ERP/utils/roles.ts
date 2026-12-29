@@ -1,17 +1,23 @@
-export const Role = {
-    ADMIN: 'ADMIN',
-    MKT: 'MKT',
-    MACHINING: 'MACHINING',
-    QC: 'QC',
-    CHEMIST: 'CHEMIST',
-    FINANCE: 'FINANCE',
-    HR: 'HR',
-    INVENTORY: 'INVENTORY',
-    PMANAGER: 'PMANAGER',
-    CUTTING: 'CUTTING',
-    PLATING: 'PLATING',
-    GUEST: 'GUEST'
-} as const;
+// Personnel records use the original V3.5 role codes. Review assignments are separate.
+export enum UserRole {
+    ADMIN = 'ADMIN',
+    ASSISTANT = 'ASSISTANT',
+    MKT = 'MKT',
+    PMANAGER = 'PMANAGER',
+    CUTTING = 'CUTTING',
+    MACHINING = 'MACHINING',
+    QC = 'QC',
+    PLATING = 'PLATING',
+    TEMPERING = 'TEMPERING',
+    FINANCE = 'FINANCE',
+    HR = 'HR',
+    INVENTORY = 'INVENTORY',
+    OTHER = 'OTHER',
+    GUEST = 'GUEST'
+}
+
+// Keep the older compatibility alias outside the personnel form.
+export const Role = { ...UserRole, CHEMIST: 'CHEMIST' } as const;
 
 const chineseToCodeMap: Record<string, string> = {
     '管理员': Role.ADMIN,
@@ -36,7 +42,7 @@ export function normalizeRole(role?: string): string | undefined {
     return trimmed.toUpperCase();
 }
 
-export function hasAnyRole(user: any, ...roles: string[]): boolean {
+export function hasAnyRole(user: { role?: string } | null | undefined, ...roles: string[]): boolean {
     const userRole = normalizeRole(user?.role);
     return !!userRole && roles.some(r => userRole === r);
 }

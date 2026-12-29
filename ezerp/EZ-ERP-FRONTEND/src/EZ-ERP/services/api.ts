@@ -1,8 +1,10 @@
 import axios from 'axios';
+import store from '../store';
+import { setCurrentUser, type SessionUser } from '../Account/reducer';
 
 // Prefer same-origin '/api' to avoid hard-coding server IPs. Fallback to env or localhost for dev.
 const API_URL = (typeof window !== 'undefined' ? '/api' : '') || import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
-console.log("API URL:", API_URL);
+
 
 const api = axios.create({
     baseURL: API_URL,
@@ -13,43 +15,18 @@ const api = axios.create({
     }
 });
 
-// Add a request interceptor to include the auth token
-api.interceptors.request.use(
-    (config) => {
-        if (import.meta.env.DEV) {
-            console.debug("Making request to:", config.url, "with data:", config.data);
-        }
-        return config;
-    },
-    (error) => {
-        console.error("Request error:", error);
-        return Promise.reject(error);
+// Keep deep links in the router. An incorrect current password isn't a session expiry.
+api.interceptors.response.use(response => response, error => {
+    if (error.response?.status === 401 && error.response?.data?.message !== 'Current password is incorrect') {
+        store.dispatch(setCurrentUser(null));
     }
-);
-
-// Add a response interceptor to handle errors
-api.interceptors.response.use(
-    (response) => {
-        if (import.meta.env.DEV) {
-            console.debug("Response received:", response);
-        }
-        return response;
-    },
-    (error) => {
-        console.error("Response error:", error.response?.data || error);
-        if (error.response?.status === 401) {
-            // Handle unauthorized access
-            window.location.href = '/#/Login';
-        }
-        return Promise.reject(error);
-    }
-);
+    return Promise.reject(error);
+});
 
 // Auth Service
 export const authService = {
     login: (credentials: { username: string; password: string }) => {
-        console.log("Login request with credentials:", credentials);
-        return api.post('/auth/login', credentials, {
+        return api.post<{ user?: SessionUser }>('/auth/login', credentials, {
             validateStatus: function (status) {
                 return status < 500; // Resolve only if the status code is less than 500
             }
@@ -60,7 +37,7 @@ export const authService = {
     logout: () => api.post('/auth/logout'),
     changePassword: (data: { oldPassword: string; newPassword: string }) =>
         api.post('/auth/change-password', data),
-    getCurrentUser: () => api.get('/auth/profile'),
+    getCurrentUser: () => api.get<{ user: SessionUser }>('/auth/profile'),
     // User management methods
     getAllUsers: () => api.get('/users'),
     createUser: (userData: {
@@ -396,3 +373,8 @@ export const inventoryRecordService = {
 };
 
 export default api;
+
+export function requestError(e: unknown, fallback = '操作失败，请检查网络并重试') {
+    const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+    return typeof message === 'string' && message.trim() ? message : fallback;
+}

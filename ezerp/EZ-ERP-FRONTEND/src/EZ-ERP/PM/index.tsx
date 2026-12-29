@@ -1,6 +1,8 @@
+import { orderDate } from '../utils/businessDate';
+import { normalizeVersion } from '../utils/productVersion';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Button, Card, Col, Form, Modal, Row, Spinner, Table } from 'react-bootstrap';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { orderService } from '../services/api';
 import { getOrderStatusDisplay } from '../utils/translations';
@@ -50,11 +52,6 @@ const STEP_INFO_FIELDS: Record<ProcessStepType, { field: keyof ProductionProcess
     ]
 };
 
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
-
 const orderItemKey = (item: Order['items'][number]) => (item as any)._id || (typeof item.itemId === 'string' ? item.itemId : item.itemId?._id);
 
 export default function ProjectManagement() {
@@ -78,7 +75,19 @@ export default function ProjectManagement() {
         fetchOrders();
     }, []);
 
-    const activeOrders = useMemo(() => orders.filter(order => ['PENDING', 'PROCESSING', 'SHIPPED'].includes(order.status)), [orders]);
+    const [params, setParams] = useSearchParams();
+    const orderFilter = params.get('order');
+    const [query, setQuery] = useState('');
+    const activeOrders = useMemo(() => {
+        const search = query.trim().toLowerCase();
+        return orders.filter(order => {
+            if (orderFilter && order.orderNumber !== orderFilter) return false;
+            if (!orderFilter && !['PENDING', 'PROCESSING', 'SHIPPED'].includes(order.status)) return false;
+            return !search || [order.orderNumber, order.customer?.companyName, order.customer?.CompanyNickname,
+                ...(order.items || []).flatMap(item => [item.designNumber, item.itemName, normalizeVersion(item.version)])]
+                .some(field => field?.toLowerCase().includes(search));
+        });
+    }, [orders, query, orderFilter]);
 
     const fetchOrders = async () => {
         try {
@@ -247,7 +256,14 @@ export default function ProjectManagement() {
                 </Card.Header>
                 <Card.Body className="overflow-auto">
                     {error && <Alert variant="danger">{error}</Alert>}
-                    <Table striped bordered hover responsive>
+                    <div className="erp-filter">
+                        <Form.Control type="search" aria-label="搜索项目" placeholder="搜索订单、客户、图号或产品"
+                            value={query} onChange={event => setQuery(event.target.value)} />
+                        {orderFilter && <Button variant="outline-secondary" onClick={() => setParams({}, { replace: true })}>
+                            {orderFilter} ×</Button>}
+                        <span>共 {activeOrders.length} 个项目</span>
+                    </div>
+                    <Table hover responsive className="erp-records">
                         <thead>
                             <tr>
                                 <th>订单号</th>
@@ -261,12 +277,12 @@ export default function ProjectManagement() {
                         <tbody>
                             {activeOrders.map(order => (
                                 <tr key={order._id}>
-                                    <td>{order.orderNumber}</td>
-                                    <td>{new Date(order.dueDate).toLocaleDateString()}</td>
-                                    <td><Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{getOrderStatusDisplay(order.status)}</Badge></td>
-                                    <td>{order.customer?.companyName || 'Unknown Customer'}</td>
-                                    <td>{calculateShippingProgress(order)}%</td>
-                                    <td>
+                                    <td data-label="订单号">{order.orderNumber}</td>
+                                    <td data-label="截止日期">{orderDate(order.dueDate)}</td>
+                                    <td data-label="状态"><Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{getOrderStatusDisplay(order.status)}</Badge></td>
+                                    <td data-label="客户">{order.customer?.companyName || '未关联客户'}</td>
+                                    <td data-label="发货进度">{calculateShippingProgress(order)}%</td>
+                                    <td data-label="操作"><div className="erp-row-actions">
                                         <Button size="sm" variant="outline-primary" className="me-2" onClick={() => navigate(`/EZERP/Orders/${order.orderNumber}`)}>
                                             订单概览
                                         </Button>
@@ -279,12 +295,15 @@ export default function ProjectManagement() {
                                         <Button size="sm" variant="success" onClick={() => navigate(`/EZERP/PM/${order.orderNumber}/Production`)}>
                                             生产进度
                                         </Button>
+                                        {hasAnyRole(currentUser, Role.MACHINING) && order.status !== 'CANCELLED' &&
+                                            <Button size="sm" onClick={() => navigate('/EZERP/Machining?order=' + encodeURIComponent(order.orderNumber))}>报工</Button>}
+                                        </div>
                                     </td>
                                 </tr>
                             ))}
                             {activeOrders.length === 0 && (
                                 <tr>
-                                    <td colSpan={6} className="text-center text-muted">没有进行中的订单</td>
+                                    <td colSpan={6} className="text-center text-muted">{query || orderFilter ? '没有匹配的订单' : '没有进行中的订单'}</td>
                                 </tr>
                             )}
                         </tbody>

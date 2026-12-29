@@ -1,3 +1,4 @@
+import { normalizeVersion, compareVersions } from '../utils/productVersion';
 import React, { useState, useEffect } from 'react';
 import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Form } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
@@ -24,11 +25,6 @@ interface Item {
 type SortField = 'name' | 'type' | 'quantity' | 'version';
 type SortDirection = 'asc' | 'desc';
 const PAGE_SIZE = 30;
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function InventoryTable({ onBack }: InventoryTableProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -111,9 +107,7 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                     bValue = b.quantity;
                     break;
                 case 'version':
-                    aValue = parseInt(normalizeVersion(a.version).replace('V', ''), 10);
-                    bValue = parseInt(normalizeVersion(b.version).replace('V', ''), 10);
-                    break;
+                    return compareVersions(a.version, b.version) * (sortDirection === 'asc' ? 1 : -1);
                 default:
                     return 0;
             }
@@ -299,33 +293,21 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                     {filteredItems.length === 0 ? (
                         <Alert variant="info">没有找到匹配的物品</Alert>
                     ) : (
-                        <Table striped bordered hover responsive>
+                        <Table hover responsive className="erp-records">
                             <thead>
                                 <tr>
-                                    <th 
-                                        onClick={() => handleSort('name')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        物品名称{getSortIcon('name')}
+                                    <th aria-sort={sortField !== 'name' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('name')}>物品名称{getSortIcon('name')}</button>
                                     </th>
                                     <th>图号</th>
-                                    <th
-                                        onClick={() => handleSort('version')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        版本{getSortIcon('version')}
+                                    <th aria-sort={sortField !== 'version' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('version')}>版本{getSortIcon('version')}</button>
                                     </th>
-                                    <th 
-                                        onClick={() => handleSort('type')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        类型{getSortIcon('type')}
+                                    <th aria-sort={sortField !== 'type' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('type')}>类型{getSortIcon('type')}</button>
                                     </th>
-                                    <th 
-                                        onClick={() => handleSort('quantity')}
-                                        style={{ cursor: 'pointer' }}
-                                    >
-                                        库存数量{getSortIcon('quantity')}
+                                    <th aria-sort={sortField !== 'quantity' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('quantity')}>库存数量{getSortIcon('quantity')}</button>
                                     </th>
                                     <th>规格</th>
                                     <th>标准</th>
@@ -335,20 +317,20 @@ export default function InventoryTable({ onBack }: InventoryTableProps) {
                             <tbody>
                                 {paginatedItems.map((item) => (
                                     <tr key={item._id}>
-                                        <td>
+                                        <td data-label="物品名称">
                                             <div>
                                                 <strong>{item.name}</strong>
                                                 <br />
                                                 <small className="text-muted">{item._id}</small>
                                             </div>
                                         </td>
-                                        <td>{item.designNumber || '-'}</td>
-                                        <td>{normalizeVersion(item.version)}</td>
-                                        <td>{getTypeBadge(item.type)}</td>
-                                        <td>{getQuantityBadge(item.quantity)}</td>
-                                        <td>{item.size || '-'}</td>
-                                        <td>{item.standard || '-'}</td>
-                                        <td>
+                                        <td data-label="图号">{item.designNumber || '-'}</td>
+                                        <td data-label="版本">{normalizeVersion(item.version)}</td>
+                                        <td data-label="类型">{getTypeBadge(item.type)}</td>
+                                        <td data-label="库存数量">{getQuantityBadge(item.quantity)}</td>
+                                        <td data-label="规格">{item.size || '-'}</td>
+                                        <td data-label="标准">{item.standard || '-'}</td>
+                                        <td data-label="描述">
                                             {item.description ? (
                                                 <span title={item.description}>
                                                     {item.description.length > 50 

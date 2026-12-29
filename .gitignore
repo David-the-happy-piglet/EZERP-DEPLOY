@@ -7,3 +7,17 @@ ezerp/files/
 
 # Locally exported Docker images
 release/
+
+# Runtime configuration, exports and local-only workspace data
+.env
+.env.*
+!.env.example
+node_modules/
+.specstory/
+~$*
+/ezerp/EZ-ERP-BACKEND/files/
+/ezerp/EZ-ERP-BACKEND/EZ-ERP/files/
+/ezerp/EZ-ERP-BACKEND/EZ-ERP/*/*.json
+/windows/files/
+/Huaneng-ERP-*.zip
+huaneng-erp-*.tar.gz

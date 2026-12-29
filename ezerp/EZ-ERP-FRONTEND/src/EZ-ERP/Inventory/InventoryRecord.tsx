@@ -1,4 +1,6 @@
-import { useState, useEffect, ChangeEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { normalizeVersion } from '../utils/productVersion';
+import { useState, useEffect, useCallback, ChangeEvent } from 'react';
 import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Modal, Form } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
 import { inventoryRecordService, itemService } from '../services/api';
@@ -7,6 +9,7 @@ import { SizeQCPerformModal, SizeQCDetailsModal, AppearanceQCPerformModal, Appea
 import type { InventoryRecord as InvRecord, Item } from './QCModals';
 
 interface InventoryRecordProps {
+    recordId?: string;
     onBack: () => void;
 }
 
@@ -21,11 +24,6 @@ interface InventoryRecordPageResponse {
 
 const PAGE_SIZE = 30;
 
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
-
 const getFinanceReviewStatus = (record?: InvRecord | null) => {
     if (!record) return 'pending';
     if (record.financeConfirmed) return 'confirmed';
@@ -33,7 +31,7 @@ const getFinanceReviewStatus = (record?: InvRecord | null) => {
     return record.financeOpinion ? 'changes_requested' : 'pending';
 };
 
-export default function InventoryRecord({ onBack }: InventoryRecordProps) {
+export default function InventoryRecord({ onBack, recordId }: InventoryRecordProps) {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [records, setRecords] = useState<InvRecord[]>([]);
     const [items, setItems] = useState<Item[]>([]);
@@ -65,15 +63,17 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
     const [financeReviewLoading, setFinanceReviewLoading] = useState(false);
     const [financeReviewError, setFinanceReviewError] = useState<string | null>(null);
 
-    useEffect(() => {
-        fetchRecords();
-        fetchItems();
-    }, []);
-
-    const fetchRecords = async (page = 1) => {
+    const fetchRecords = useCallback(async (page = 1) => {
         try {
             setLoading(true);
             setError(null);
+            if (recordId) {
+                const { data } = await inventoryRecordService.getById(encodeURIComponent(recordId));
+                const record = (data as { data: InvRecord }).data;
+                setRecords(record ? [record] : []);
+                setTotalRecords(record ? 1 : 0);
+                return;
+            }
             const response = await inventoryRecordService.getPaginated(page, PAGE_SIZE);
             // Backend returns: { success: true, data: [...], pagination: {...} }
             const responseData = response.data as InventoryRecordPageResponse;
@@ -86,20 +86,26 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
             setTotalRecords(pagination.totalRecords || 0);
         } catch (err: any) {
             console.error('Failed to fetch inventory records:', err);
-            setError('加载库存记录失败');
+            if (recordId) setRecords([]);
+            setError(recordId ? '无法读取该单据，请确认记录仍存在或查看全部记录。' : '加载库存记录失败');
         } finally {
             setLoading(false);
         }
-    };
+    }, [recordId]);
 
-    const fetchItems = async () => {
+    const fetchItems = useCallback(async () => {
         try {
             const response = await itemService.getLookup();
             setItems((response.data as Item[]) || []);
         } catch (err: any) {
             console.error('Failed to fetch items:', err);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        void fetchRecords();
+        void fetchItems();
+    }, [fetchRecords, fetchItems]);
 
     const handleSignRecord = async (recordId: string) => {
         if (!currentUser || !currentUser.username) {
@@ -273,7 +279,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
         <Container className="mt-4">
             <Card>
                 <Card.Header className="d-flex justify-content-between align-items-center">
-                    <h3 className="mb-0">查看出入库/质检/审核记录</h3>
+                    <h3 className="mb-0">出入库与审核记录</h3>
                     <div>
                         <Button variant="outline-secondary" onClick={() => fetchRecords(currentPage)} className="me-2">
                             刷新
@@ -286,10 +292,14 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                 <Card.Body>
                     {error && <Alert variant="danger">{error}</Alert>}
 
+                    {recordId && <div className="erp-filter">
+                        <span className="text-break">单据 {recordId}</span>
+                        <Link to="?view=records" replace>查看全部记录</Link>
+                    </div>}
                     {records.length === 0 ? (
                         <Alert variant="info">没有找到库存记录</Alert>
                     ) : (
-                        <Table striped bordered hover responsive>
+                        <Table hover responsive className="erp-records">
                             <thead>
                                 <tr>
                                     <th>类型</th>
@@ -323,9 +333,9 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                     const canEditRecord = canEditDraft || canEditFinanceCorrection;
                                     return (
                                     <tr key={record._id}>
-                                        <td>{getTypeBadge(record.type)}</td>
-                                        <td>{record.byUser}</td>
-                                        <td>
+                                        <td data-label="类型">{getTypeBadge(record.type)}</td>
+                                        <td data-label="操作人">{record.byUser}</td>
+                                        <td data-label="物品详情">
                                             <div>
                                                 {record.items.map((item: any, index: number) => {
                                                     const itemData = items.find((i: Item) => i._id === item.itemId);
@@ -339,8 +349,8 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 })}
                                             </div>
                                         </td>
-                                        <td>{record.producer || '-'}</td>
-                                        <td>
+                                        <td data-label="生产者">{record.producer || '-'}</td>
+                                        <td data-label="质检状态">
                                             {record.type === 'in' ? (
                                                 isNoQCRequired(record) ? (
                                                     <Badge bg="info">无需质检入库</Badge>
@@ -388,14 +398,14 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 <span className="text-muted">无需质检</span>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="库管确认">
                                             {record.signed ? (
                                                 <Badge bg="success">已确认 ({record.signedBy})</Badge>
                                             ) : (
                                                 <Badge bg="secondary">待确认</Badge>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="财务确认">
                                             {record.financeConfirmed ? (
                                                 <Badge bg="success">已确认 ({record.financeConfirmedBy})</Badge>
                                             ) : (
@@ -415,7 +425,7 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 </div>
                                             )}
                                         </td>
-                                        <td style={{ minWidth: '180px', maxWidth: '280px' }}>
+                                        <td data-label="财务意见" style={{ minWidth: '180px', maxWidth: '280px' }}>
                                             {record.financeOpinion ? (
                                                 <div className="small">
                                                     <div className="text-wrap">{record.financeOpinion}</div>
@@ -435,13 +445,13 @@ export default function InventoryRecord({ onBack }: InventoryRecordProps) {
                                                 <span className="text-muted">-</span>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="出入库时间">
                                             {new Date(record.createdAt).toLocaleDateString()}
                                         </td>
-                                        <td>
+                                        <td data-label="备注">
                                             {record.description || '-'}
                                         </td>
-                                        <td>
+                                        <td data-label="操作">
                                             <div className="d-flex gap-1 flex-column">
                                                 {canEditRecord && (
                                                     <div className="d-flex gap-1 mb-1">

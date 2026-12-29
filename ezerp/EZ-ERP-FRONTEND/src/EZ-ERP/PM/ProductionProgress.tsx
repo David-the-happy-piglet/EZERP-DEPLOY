@@ -1,3 +1,4 @@
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Table, Button, Alert, Spinner, Badge, Modal } from 'react-bootstrap';
@@ -18,11 +19,6 @@ interface ProcessedProgress {
     completedPercent: number;
     itemIds: string[];
 }
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function ProductionProgress() {
     const { orderNumber } = useParams<{ orderNumber: string }>();

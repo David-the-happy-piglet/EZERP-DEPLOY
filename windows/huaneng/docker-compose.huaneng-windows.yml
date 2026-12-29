@@ -1,0 +1,33 @@
+# Windows x64 host, Docker Desktop in Linux container mode.
+# Use this file in the existing ERP directory with its .env and files folder.
+services:
+  backend:
+    image: huaneng-ezerp-backend:v3.5-kpi-20261226-amd64
+    platform: linux/amd64
+    pull_policy: never
+    container_name: ez-erp-backend
+    env_file: ./.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DEBUG: "false"
+      MONGODB_URI: "${MONGODB_URI:?Use your current MongoDB URI in .env}"
+      SESSION_SECRET: "${SESSION_SECRET:?Use your current session secret in .env}"
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    volumes:
+      - ./files:/usr/src/app/files
+    restart: unless-stopped
+  frontend:
+    image: huaneng-ezerp-frontend:v3.5-kpi-20261226-amd64
+    platform: linux/amd64
+    pull_policy: never
+    container_name: ez-erp-frontend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+networks:
+  default:
+    name: ez-erp

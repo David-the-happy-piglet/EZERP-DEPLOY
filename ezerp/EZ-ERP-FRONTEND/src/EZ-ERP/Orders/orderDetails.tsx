@@ -1,3 +1,5 @@
+import { orderDate } from '../utils/businessDate';
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button, Card, Row, Col, Alert, Badge, Table, Modal } from 'react-bootstrap';
@@ -6,11 +8,6 @@ import type { Order } from '../types';
 import { useSelector } from 'react-redux';
 import { hasAnyRole, Role } from '../utils/roles';
 import { getOrderStatusDisplay, getPaymentStatusDisplay } from '../utils/translations';
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function OrderDetails() {
     const { orderNumber } = useParams<{ orderNumber: string }>();
@@ -128,7 +125,7 @@ export default function OrderDetails() {
                             <p><strong>状态：</strong> <Badge bg={order.status === 'COMPLETED' ? 'success' : 'primary'}>{getOrderStatusDisplay(order.status)}</Badge></p>
                             <p><strong>付款状态：</strong> <Badge bg={order.paymentStatus === 'PAID' ? 'success' : 'warning'}>{getPaymentStatusDisplay(order.paymentStatus)}</Badge></p>
                             <p><strong>下单日期：</strong> {order.receivedDate ? new Date(order.receivedDate).toLocaleDateString() : new Date(order.createdAt).toLocaleDateString()}</p>
-                            <p><strong>交付日期：</strong> {new Date(order.dueDate).toLocaleDateString()}</p>
+                            <p><strong>交付日期：</strong> {orderDate(order.dueDate)}</p>
                             <p><strong>描述：</strong> {order.description}</p>
                         </Col>
                         <Col md={6}>

@@ -29,10 +29,10 @@ export default function Customer() {
         if (searchTerm.trim() === '') {
             setFilteredCustomers(customers);
         } else {
-            const filtered = customers.filter((customer: Customer) =>
-                customer.companyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                customer.CompanyNickname.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                customer.name.toLowerCase().includes(searchTerm.toLowerCase())
+            const term = searchTerm.trim().toLowerCase();
+            const filtered = customers.filter(customer =>
+                [customer.companyName, customer.CompanyNickname, customer.name, customer.phone]
+                    .some(value => String(value ?? '').toLowerCase().includes(term))
             );
             setFilteredCustomers(filtered);
         }
@@ -123,7 +123,7 @@ export default function Customer() {
                     <div className="d-flex justify-content-between align-items-center mb-3">
                         <Form.Control
                             type="text"
-                            placeholder="按公司名称或联系人名称搜索..."
+                            placeholder="搜索公司、简称、联系人或电话"
                             value={searchTerm}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchTerm(e.target.value)}
                             style={{ width: '300px' }}

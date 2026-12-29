@@ -1,3 +1,4 @@
+import { normalizeVersion, compareVersions } from '../utils/productVersion';
 import { useState, useEffect } from 'react';
 import { Card, Button, Table, Badge, Alert, Spinner, Container, Row, Col, Form, Modal } from 'react-bootstrap';
 import { useSelector } from 'react-redux';
@@ -8,11 +9,6 @@ import AddItemStatusModal from './AddItemStatusModal';
 type SortField = 'designNumber' | 'version' | 'name' | 'type' | 'quantity' | 'createdAt';
 type SortDirection = 'asc' | 'desc';
 const PAGE_SIZE = 30;
-
-const normalizeVersion = (value?: string) => {
-    const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-    return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-};
 
 export default function ProductManagement() {
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
@@ -101,9 +97,7 @@ export default function ProductManagement() {
                     bValue = (b.designNumber || '').toLowerCase();
                     break;
                 case 'version':
-                    aValue = parseInt(normalizeVersion(a.version).replace('V', ''), 10);
-                    bValue = parseInt(normalizeVersion(b.version).replace('V', ''), 10);
-                    break;
+                    return compareVersions(a.version, b.version) * (sortDirection === 'asc' ? 1 : -1);
                 case 'name':
                     aValue = a.name.toLowerCase();
                     bValue = b.name.toLowerCase();
@@ -330,7 +324,7 @@ export default function ProductManagement() {
         <Container fluid className="mt-4 px-4">
             <Card>
                 <Card.Header className="d-flex justify-content-between align-items-center">
-                    <h3 className="mb-0">📁 物品管理</h3>
+                    <h3 className="mb-0">产品与物料</h3>
                     <div className="d-flex gap-2">
                         {canManageItems && (
                             <>
@@ -353,7 +347,7 @@ export default function ProductManagement() {
                             <Form.Group>
                                 <Form.Control
                                     type="text"
-                                    placeholder="搜索物品名称、ID..."
+                                    placeholder="搜索名称、图号、版本或物品编号"
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                 />
@@ -381,24 +375,24 @@ export default function ProductManagement() {
                             <Spinner animation="border" />
                         </div>
                     ) : (
-                        <Table striped bordered hover responsive>
+                        <Table hover responsive className="erp-records">
                             <thead>
                                 <tr>
-                                    <th onClick={() => handleSort('designNumber')} style={{ cursor: 'pointer' }}>
-                                        图号{getSortIcon('designNumber')}
+                                    <th aria-sort={sortField !== 'designNumber' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('designNumber')}>图号{getSortIcon('designNumber')}</button>
                                     </th>
-                                    <th onClick={() => handleSort('version')} style={{ cursor: 'pointer' }}>
-                                        版本{getSortIcon('version')}
+                                    <th aria-sort={sortField !== 'version' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('version')}>版本{getSortIcon('version')}</button>
                                     </th>
-                                    <th onClick={() => handleSort('name')} style={{ cursor: 'pointer' }}>
-                                        名称{getSortIcon('name')}
+                                    <th aria-sort={sortField !== 'name' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('name')}>名称{getSortIcon('name')}</button>
                                     </th>
                                     <th>订单号</th>
-                                    <th onClick={() => handleSort('type')} style={{ cursor: 'pointer' }}>
-                                        类型{getSortIcon('type')}
+                                    <th aria-sort={sortField !== 'type' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('type')}>类型{getSortIcon('type')}</button>
                                     </th>
-                                    <th onClick={() => handleSort('quantity')} style={{ cursor: 'pointer' }}>
-                                        库存{getSortIcon('quantity')}
+                                    <th aria-sort={sortField !== 'quantity' ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'}>
+                                        <button className="erp-sort" type="button" onClick={() => handleSort('quantity')}>库存{getSortIcon('quantity')}</button>
                                     </th>
                                     <th>尺寸/材质</th>
                                     <th>备注</th>
@@ -409,23 +403,23 @@ export default function ProductManagement() {
                             <tbody>
                                 {paginatedItems.map(item => (
                                     <tr key={item._id}>
-                                        <td>{item.type === 'MATERIAL' ? '-' : (item.designNumber || '-')}</td>
-                                        <td>{item.type === 'MATERIAL' ? '-' : normalizeVersion(item.version)}</td>
-                                        <td>
+                                        <td data-label="图号">{item.type === 'MATERIAL' ? '-' : (item.designNumber || '-')}</td>
+                                        <td data-label="版本">{item.type === 'MATERIAL' ? '-' : normalizeVersion(item.version)}</td>
+                                        <td data-label="名称">
                                             <div><strong>{item.name}</strong></div>
                                         </td>
-                                        <td>{item.type === 'MATERIAL' ? '-' : (item.orderNumber || '-')}</td>
-                                        <td>{getTypeBadge(item.type)}</td>
-                                        <td>{getQuantityBadge(item.quantity)}</td>
-                                        <td>
+                                        <td data-label="订单号">{item.type === 'MATERIAL' ? '-' : (item.orderNumber || '-')}</td>
+                                        <td data-label="类型">{getTypeBadge(item.type)}</td>
+                                        <td data-label="库存">{getQuantityBadge(item.quantity)}</td>
+                                        <td data-label="尺寸与材质">
                                             {item.size && <div>尺寸: {item.size}</div>}
                                             {(item.material || item.standard) && <div>材质: {item.material || item.standard}</div>}
                                             {item.type === 'MATERIAL' && item.weight !== undefined && <div>重量: {item.weight}</div>}
                                         </td>
-                                        <td className="text-muted small" style={{ maxWidth: '250px' }}>
+                                        <td data-label="备注" className="text-muted small" style={{ maxWidth: '250px' }}>
                                             {item.description || '-'}
                                         </td>
-                                        <td>
+                                        <td data-label="图纸">
                                             <div className="d-flex flex-column gap-1">
                                                 {item.folderPath ? (
                                                     <Button 
@@ -440,7 +434,7 @@ export default function ProductManagement() {
                                             </div>
                                         </td>
                                         {canManageItems && (
-                                            <td>
+                                            <td data-label="操作">
                                                 <Button
                                                     variant="outline-primary"
                                                     size="sm"
@@ -524,8 +518,8 @@ export default function ProductManagement() {
                                             <Form.Label>版本</Form.Label>
                                             <Form.Control
                                                 type="text"
-                                                value={normalizeVersion(formData.version)}
-                                                onChange={(e) => setFormData({ ...formData, version: normalizeVersion(e.target.value) })}
+                                                value={formData.version ?? ''} placeholder="V1"
+                                                onChange={(e) => setFormData({ ...formData, version: e.target.value })}
                                             />
                                         </Form.Group>
                                     </Col>

@@ -6,3 +6,6 @@ npm-debug.log
 coverage
 **/*.local.*
 
+.env.*
+.specstory
+.DS_Store

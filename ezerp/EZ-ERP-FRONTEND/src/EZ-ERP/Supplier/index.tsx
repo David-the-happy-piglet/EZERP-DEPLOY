@@ -129,7 +129,7 @@ export default function SupplierManagement() {
                         />
                         {canManage && <Button onClick={openCreateModal}>添加供应商</Button>}
                     </div>
-                    <Table striped bordered hover responsive>
+                    <Table hover responsive className="erp-records">
                         <thead>
                             <tr>
                                 <th>公司名称</th>
@@ -146,16 +146,16 @@ export default function SupplierManagement() {
                         <tbody>
                             {filteredSuppliers.map(supplier => (
                                 <tr key={supplier._id}>
-                                    <td>{supplier.companyName}</td>
-                                    <td>{supplier.CompanyNickname}</td>
-                                    <td>{supplier.name}</td>
-                                    <td>{supplier.department || '-'}</td>
-                                    <td>{supplier.position || '-'}</td>
-                                    <td>{supplier.phone || '-'}</td>
-                                    <td>{supplier.address || '-'}</td>
-                                    <td>{supplier.notes || '-'}</td>
+                                    <td data-label="公司名称">{supplier.companyName}</td>
+                                    <td data-label="简称">{supplier.CompanyNickname}</td>
+                                    <td data-label="联系人">{supplier.name}</td>
+                                    <td data-label="部门">{supplier.department || '-'}</td>
+                                    <td data-label="职位">{supplier.position || '-'}</td>
+                                    <td data-label="电话">{supplier.phone || '-'}</td>
+                                    <td data-label="地址">{supplier.address || '-'}</td>
+                                    <td data-label="备注">{supplier.notes || '-'}</td>
                                     {canManage && (
-                                        <td>
+                                        <td data-label="操作">
                                             <Button size="sm" variant="outline-primary" className="me-2" onClick={() => openEditModal(supplier)}>
                                                 编辑
                                             </Button>

@@ -1,3 +1,9 @@
+import { chinaDay, isOverdue, orderDate } from '../utils/businessDate';
+import { FiBell, FiChevronRight, FiClipboard, FiInbox, FiLayers, FiMessageSquare, FiPackage, FiRefreshCw, FiCheckSquare } from 'react-icons/fi';
+import type { Access } from '../Machining/api';
+import type { Order } from '../types';
+import './overview.css';
+import { normalizeVersion } from '../utils/productVersion';
 import { useState, useEffect } from 'react';
 import { Card, Table, Button, Badge, Spinner, Form, Modal, ListGroup } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
@@ -91,7 +97,7 @@ interface ProductionOverview {
     todayInbound: TodayInboundBucket[];
 }
 
-export default function Overview() {
+export default function Overview({ access }: { access: Access & { refresh: () => void } }) {
     const navigate = useNavigate();
     const currentUser = useSelector((state: any) => state.accountReducer?.currentUser);
     const [tasks, setTasks] = useState<Task[]>([]);
@@ -119,12 +125,9 @@ export default function Overview() {
     const [productionOverviewLoading, setProductionOverviewLoading] = useState(true);
     const [productionOverviewError, setProductionOverviewError] = useState<string | null>(null);
     const [selectedInboundBucket, setSelectedInboundBucket] = useState<TodayInboundBucket | null>(null);
+    const [annualOrders, setAnnualOrders] = useState<Order[] | null>();
+    const [alertsError, setAlertsError] = useState(false);
     const [alerts, setAlerts] = useState<Array<{ title: string; content: string; variant: string; action?: string }>>([]);
-
-    const normalizeVersion = (value?: string) => {
-        const match = String(value || 'V1').trim().match(/^v?\s*(\d+)$/i);
-        return `V${Math.max(1, match ? parseInt(match[1], 10) : 1)}`;
-    };
 
     useEffect(() => {
         fetchUserTasks();
@@ -138,12 +141,15 @@ export default function Overview() {
     const fetchRoleAlerts = async () => {
         if (!currentUser) return;
         try {
-            const [ordersRes, recordsRes] = await Promise.all([
+            const [ordersRes, recordsRes] = await Promise.allSettled([
                 orderService.getAll(),
                 inventoryRecordService.getAll()
             ]);
-            const allOrders = (ordersRes.data as any[]) || [];
-            const recordsData = (recordsRes.data as any).data || recordsRes.data || [];
+            const allOrders = ordersRes.status === 'fulfilled' ? (ordersRes.value.data as Order[]) || [] : [];
+            setAnnualOrders(ordersRes.status === 'fulfilled' ? allOrders : null);
+            setAlertsError(ordersRes.status === 'rejected' || recordsRes.status === 'rejected');
+            const payload = recordsRes.status === 'fulfilled' ? recordsRes.value.data as any : [];
+            const recordsData = payload.data || payload || [];
             const nextAlerts: Array<{ title: string; content: string; variant: string; action?: string }> = [];
 
             if (hasAnyRole(currentUser, Role.PMANAGER, Role.ADMIN)) {
@@ -152,9 +158,9 @@ export default function Overview() {
                     .slice(0, 5)
                     .forEach(order => nextAlerts.push({
                         title: '待设置生产工艺',
-                        content: `订单 ${order.orderNumber} 需要生产部长设置生产工艺`,
+                        content: `订单 ${order.orderNumber} 待设置生产工艺`,
                         variant: 'warning',
-                        action: '/EZERP/PM'
+                        action: '/EZERP/PM?order=' + encodeURIComponent(order.orderNumber)
                     }));
             }
 
@@ -172,7 +178,7 @@ export default function Overview() {
                         title: '待完善生产工艺信息',
                         content: `订单 ${order.orderNumber} 有工序信息需要补充`,
                         variant: 'info',
-                        action: '/EZERP/PM'
+                        action: '/EZERP/PM?order=' + encodeURIComponent(order.orderNumber)
                     }));
             }
 
@@ -189,7 +195,7 @@ export default function Overview() {
                         title: '待财务审核',
                         content: `入库申请 ${record._id} 需要财务确认`,
                         variant: 'primary',
-                        action: '/EZERP/Inventory'
+                        action: '/EZERP/Inventory?view=records&record=' + encodeURIComponent(record._id)
                     }));
             }
 
@@ -211,7 +217,7 @@ export default function Overview() {
                     title: '财务退回待修改',
                     content: `入库申请 ${record._id}：${record.financeOpinion || '请按财务意见修改'}`,
                     variant: 'danger',
-                    action: '/EZERP/Inventory'
+                    action: '/EZERP/Inventory?view=records&record=' + encodeURIComponent(record._id)
                 }));
 
             if (hasAnyRole(currentUser, Role.QC, Role.ADMIN)) {
@@ -222,20 +228,20 @@ export default function Overview() {
                         title: '待质检',
                         content: `入库申请 ${record._id} 需要质检`,
                         variant: 'secondary',
-                        action: '/EZERP/Inventory'
+                        action: '/EZERP/Inventory?view=records&record=' + encodeURIComponent(record._id)
                     }));
             }
 
             if (hasAnyRole(currentUser, Role.ADMIN)) {
-                const now = new Date();
+                const today = chinaDay();
                 allOrders
-                    .filter(order => !['COMPLETED', 'CANCELLED'].includes(order.status) && order.dueDate && new Date(order.dueDate) < now)
+                    .filter(order => isOverdue(order, today))
                     .slice(0, 5)
                     .forEach(order => nextAlerts.push({
                         title: '超时订单',
                         content: `订单 ${order.orderNumber} 已超过截止日期`,
                         variant: 'danger',
-                        action: '/EZERP/PM'
+                        action: '/EZERP/PM?order=' + encodeURIComponent(order.orderNumber)
                     }));
                 allOrders
                     .filter(order => (order.items || []).some((item: any) => (item.customerFeedback || []).some((feedback: any) => feedback.status !== '已处理')))
@@ -244,12 +250,13 @@ export default function Overview() {
                         title: '客户反馈',
                         content: `订单 ${order.orderNumber} 有未处理客户反馈`,
                         variant: 'danger',
-                        action: '/EZERP/PM'
+                        action: '/EZERP/PM?order=' + encodeURIComponent(order.orderNumber)
                     }));
             }
 
             setAlerts(nextAlerts);
         } catch (err) {
+            setAlertsError(true);
             console.error('Failed to fetch role alerts:', err);
         }
     };
@@ -486,7 +493,7 @@ export default function Overview() {
         );
 
         if (activeTasks.length === 0) {
-            return <div className="alert alert-info">您没有待办任务。</div>;
+            return <div className="erp-placeholder"><FiCheckSquare />暂无待办任务</div>;
         }
 
         return (
@@ -566,19 +573,9 @@ export default function Overview() {
     const fetchMessages = async () => {
         try {
             setMessagesLoading(true);
+            setMessagesError(null);
             const response = await messageService.getAll();
-            
-            // Filter messages based on user role
-            let filteredMessages = response.data as Message[];
-            
-            // Filter messages based on user role
-            if (currentUser && !['ADMIN', 'PMANAGER'].includes(currentUser.role)) {
-                // For non-admin users, show all messages since task/inventory messages are handled separately
-                filteredMessages = filteredMessages;
-            }
-            
-            // Sort messages by postDate in descending order (newest first)
-            const sortedMessages = filteredMessages.sort((a, b) => {
+            const sortedMessages = (response.data as Message[]).slice().sort((a, b) => {
                 return new Date(b.postDate || new Date()).getTime() -
                     new Date(a.postDate || new Date()).getTime();
             });
@@ -651,7 +648,7 @@ export default function Overview() {
         }
 
         if (messages.length === 0) {
-            return <div className="alert alert-info">没有找到消息。</div>;
+            return <div className="erp-placeholder"><FiInbox />暂无消息</div>;
         }
 
         return (
@@ -718,7 +715,7 @@ export default function Overview() {
         }
         const orders = productionOverview?.orderProgress || [];
         if (orders.length === 0) {
-            return <div className="alert alert-info">前一日暂无入库进度变化的订单。</div>;
+            return <div className="erp-placeholder"><FiLayers />昨天没有订单入库</div>;
         }
 
         return (
@@ -735,7 +732,7 @@ export default function Overview() {
                                 <div className="fw-bold">订单 {order.orderNumber}</div>
                                 <div className="text-muted small">
                                     应生产 {order.targetQuantity} · 已完成 {order.completedQuantity}
-                                    {order.dueDate ? ` · 交付 ${new Date(order.dueDate).toLocaleDateString()}` : ''}
+                                    {order.dueDate ? ` · 交付 ${orderDate(order.dueDate)}` : ''}
                                 </div>
                             </div>
                             <Badge bg={order.completedPercent >= 100 ? 'success' : 'primary'}>
@@ -761,10 +758,10 @@ export default function Overview() {
                             />
                         </div>
                         <div className="d-flex flex-wrap gap-2 mt-2 small text-muted">
-                            <span>昨日半成品: {order.yesterday.semiQuantity} ({order.yesterday.semiPercent}%)</span>
-                            <span>昨日成品: {order.yesterday.productQuantity} ({order.yesterday.productPercent}%)</span>
+                            <span>昨日半成品 {order.yesterday.semiQuantity} ({order.yesterday.semiPercent}%)</span>
+                            <span>昨日成品 {order.yesterday.productQuantity} ({order.yesterday.productPercent}%)</span>
                             {order.yesterday.defectiveQuantity > 0 && (
-                                <span className="text-danger">不良品: {order.yesterday.defectiveQuantity}</span>
+                                <span className="text-danger">不良品 {order.yesterday.defectiveQuantity}</span>
                             )}
                         </div>
                     </button>
@@ -795,7 +792,7 @@ export default function Overview() {
                         <div className="overview-bar-frame">
                             <div
                                 className={`overview-bar-fill overview-bar-${bucket.type.toLowerCase()}`}
-                                style={{ height: `${Math.max(8, (bucket.quantity / maxQuantity) * 100)}%` }}
+                                style={{ width: `${Math.max(0, (bucket.quantity / maxQuantity) * 100)}%` }}
                             />
                         </div>
                         <div className="overview-bar-label">{bucket.label}</div>
@@ -805,127 +802,134 @@ export default function Overview() {
         );
     };
 
+    const machiningAlerts = [
+        ...(access.todo ? [{ title: '待我处理', content: '本月有 ' + access.todo + ' 份报工待审核或复核',
+            action: '/EZERP/Machining?filter=todo', variant: 'primary' }] : []),
+        ...(access.returned ? [{ title: '退回修改', content: '本月有 ' + access.returned + ' 份报工需修改',
+            action: '/EZERP/Machining?filter=returned', variant: 'warning' }] : [])
+    ];
+    const inbox = [...machiningAlerts, ...alerts];
     return (
-        <div className="h-100">
-            <Card className="h-100">
-                <Card.Header>
-                    <h3 className="mb-0">概览</h3>
-                </Card.Header>
-                <Card.Body className="overflow-auto">
-                    <div className="container-fluid">
-                        {/* Annual Task Summary - Only visible to ADMIN, PMANAGER, and MKT */}
-                        <SummaryBadge />
-
-                        <Card className="mt-4">
-                            <Card.Header className="d-flex justify-content-between align-items-center">
-                                <h5>提醒</h5>
-                                <Button variant="outline-secondary" size="sm" onClick={fetchRoleAlerts}>
-                                    刷新
-                                </Button>
-                            </Card.Header>
-                            <Card.Body>
-                                {alerts.length === 0 ? (
-                                    <div className="text-muted">当前没有待处理提醒。</div>
-                                ) : (
-                                    <ListGroup>
-                                        {alerts.map((alert, index) => (
-                                            <ListGroup.Item key={index} className="d-flex justify-content-between align-items-center">
-                                                <div>
-                                                    <Badge bg={alert.variant} className="me-2">{alert.title}</Badge>
-                                                    {alert.content}
-                                                </div>
-                                                {alert.action && (
-                                                    <Button size="sm" variant="outline-primary" onClick={() => navigate(alert.action!)}>
-                                                        查看
-                                                    </Button>
-                                                )}
-                                            </ListGroup.Item>
-                                        ))}
-                                    </ListGroup>
-                                )}
-                            </Card.Body>
-                        </Card>
-
-                        <Card className="mt-4">
-                            <Card.Header className="d-flex justify-content-between align-items-center">
-                                <h5>订单进度变化</h5>
-                                <Button variant="outline-secondary" size="sm" onClick={fetchProductionOverview}>
-                                    刷新
-                                </Button>
-                            </Card.Header>
-                            <Card.Body>
-                                {renderOrderProgress()}
-                            </Card.Body>
-                        </Card>
-
-                        <Card className="mt-4">
-                            <Card.Header className="d-flex justify-content-between align-items-center">
-                                <h5>今日入库示意图</h5>
-                                <small className="text-muted">
-                                    {productionOverview?.dates?.today ? new Date(productionOverview.dates.today).toLocaleDateString() : ''}
-                                </small>
-                            </Card.Header>
-                            <Card.Body>
-                                {renderTodayInboundChart()}
-                            </Card.Body>
-                        </Card>
-
-                        <Card className="mt-4">
-                            <Card.Header className="d-flex justify-content-between align-items-center">
-                                <h5>我的任务</h5>
-                    <div>
-                        <Form.Select
-                            size="sm"
-                            value={`${sortField}-${sortDirection}`}
-                            onChange={(e) => {
-                                const [field, direction] = e.target.value.split('-');
-                                setSortField(field as SortField);
-                                setSortDirection(direction as SortDirection);
-                            }}
-                            style={{ width: 'auto', display: 'inline-block' }}
-                            className="me-2"
-                        >
-                            <option value="dueDate-asc">截止日期 (最早优先)</option>
-                            <option value="dueDate-desc">截止日期 (最新优先)</option>
-                            <option value="priority-desc">优先级 (最高优先级)</option>
-                            <option value="priority-asc">优先级 (最低优先级)</option>
-                        </Form.Select>
-                        <Button
-                            variant="outline-secondary"
-                            size="sm"
-                            onClick={fetchUserTasks}
-                        >
-                            刷新
+        <div className="erp-overview">
+            <header className="erp-heading">
+                <h2 className="erp-title">工作总览</h2>
+                <div className="erp-shortcuts">
+                    <Button variant="light" onClick={() => navigate('/EZERP/Inventory?view=stock')}><FiPackage /> 查询库存</Button>
+                    {access.allowed && <Button onClick={() => navigate('/EZERP/Machining')}><FiClipboard />
+                        {currentUser.role === 'MACHINING' ? '我的报工' : currentUser.role === 'HR' ? '月度考核' : '报工审核'}
+                        <FiChevronRight /></Button>}
+                </div>
+            </header>
+            <SummaryBadge orders={annualOrders} />
+            <div className="erp-dashboard">
+                <Card>
+                    <Card.Header className="d-flex justify-content-between align-items-center">
+                        <h5><FiBell />待办提醒 {inbox.length > 0 && <small>{inbox.length}</small>}</h5>
+                        <Button variant="outline-secondary" size="sm" onClick={() => { access.refresh(); void fetchRoleAlerts(); }}>
+                            <FiRefreshCw /> 刷新
                         </Button>
-                    </div>
-                </Card.Header>
-                <Card.Body>
-                    {renderTaskTable()}
-                </Card.Body>
-            </Card>
-
-                        {currentUser && (
-                            <div className="mt-4">
-                                <Card>
-                                    <Card.Header className="d-flex justify-content-between align-items-center">
-                                        <h5>最近消息</h5>
-                                        <Button
-                                            variant="outline-secondary"
-                                            size="sm"
-                                            onClick={fetchMessages}
-                                        >
-                                            刷新
-                                        </Button>
-                                    </Card.Header>
-                                    <Card.Body>
-                                        {renderMessages()}
-                                    </Card.Body>
-                                </Card>
-                            </div>
+                    </Card.Header>
+                    <Card.Body>
+                        {alertsError && <div role="alert" className="text-danger">部分提醒加载失败，请刷新。</div>}
+                        {inbox.length === 0 ? (
+                            <div className="erp-placeholder"><FiCheckSquare />{annualOrders === undefined ? "正在检查提醒…" : alertsError ? "请稍后重试" : "暂无待办提醒"}</div>
+                        ) : (
+                            <ListGroup>
+                                {inbox.map((alert, index) => (
+                                    <ListGroup.Item key={index} className="d-flex justify-content-between align-items-center">
+                                        <div>
+                                            <Badge bg={alert.variant} className="me-2">{alert.title}</Badge>
+                                            {alert.content}
+                                        </div>
+                                        {alert.action && (
+                                            <Button size="sm" variant="outline-primary" onClick={() => navigate(alert.action!)}>
+                                                查看
+                                            </Button>
+                                        )}
+                                    </ListGroup.Item>
+                                ))}
+                            </ListGroup>
                         )}
-                    </div>
-                </Card.Body>
-            </Card>
+                    </Card.Body>
+                </Card>
+
+                <Card>
+                    <Card.Header className="d-flex justify-content-between align-items-center">
+                        <h5><FiLayers />订单进度变化</h5>
+                        <Button variant="outline-secondary" size="sm" onClick={fetchProductionOverview}>
+                            <FiRefreshCw /> 刷新
+                        </Button>
+                    </Card.Header>
+                    <Card.Body>
+                        {renderOrderProgress()}
+                    </Card.Body>
+                </Card>
+
+                <Card>
+                    <Card.Header className="d-flex justify-content-between align-items-center">
+                        <h5><FiPackage />今日入库</h5>
+                        <small className="text-muted">
+                            {productionOverview?.dates?.today ? new Date(productionOverview.dates.today).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) : ''}
+                        </small>
+                    </Card.Header>
+                    <Card.Body>
+                        {renderTodayInboundChart()}
+                    </Card.Body>
+                </Card>
+
+                <Card>
+                    <Card.Header className="d-flex justify-content-between align-items-center">
+                        <h5><FiCheckSquare />我的任务</h5>
+                            <div>
+                                <Form.Select
+                                    size="sm"
+                                    aria-label="任务排序"
+                                    value={`${sortField}-${sortDirection}`}
+                                    onChange={(e) => {
+                                        const [field, direction] = e.target.value.split('-');
+                                        setSortField(field as SortField);
+                                        setSortDirection(direction as SortDirection);
+                                    }}
+                                    style={{ width: 'auto', display: 'inline-block' }}
+                                    className="me-2"
+                                >
+                                    <option value="dueDate-asc">截止日期 (最早优先)</option>
+                                    <option value="dueDate-desc">截止日期 (最新优先)</option>
+                                    <option value="priority-desc">优先级 (最高优先级)</option>
+                                    <option value="priority-asc">优先级 (最低优先级)</option>
+                                </Form.Select>
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    onClick={fetchUserTasks}
+                                >
+                                    <FiRefreshCw /> 刷新
+                                </Button>
+                            </div>
+                        </Card.Header>
+                        <Card.Body>
+                            {renderTaskTable()}
+                        </Card.Body>
+                    </Card>
+
+                {currentUser && (
+                    <Card className="erp-messages">
+                            <Card.Header className="d-flex justify-content-between align-items-center">
+                                <h5><FiMessageSquare />最近消息</h5>
+                                <Button
+                                    variant="outline-secondary"
+                                    size="sm"
+                                    onClick={fetchMessages}
+                                >
+                                    <FiRefreshCw /> 刷新
+                                </Button>
+                            </Card.Header>
+                            <Card.Body>
+                                {renderMessages()}
+                            </Card.Body>
+                    </Card>
+                )}
+            </div>
 
             {/* Task Start Modal */}
             <Modal show={showStartModal} onHide={() => setShowStartModal(false)}>

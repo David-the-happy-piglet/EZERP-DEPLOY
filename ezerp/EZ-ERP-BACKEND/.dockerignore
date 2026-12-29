@@ -8,4 +8,9 @@ dist
 coverage
 **/*.local.*
 
-
+.env.*
+.specstory
+.DS_Store
+files
+EZ-ERP/files
+EZ-ERP/*/*.json

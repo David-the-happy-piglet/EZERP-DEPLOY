@@ -1,52 +1,62 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import WelcomeBadge from "./WelcomeBadge";
-import Account from "./Account";
-import Customer from "./Customer";
-import SupplierManagement from "./Supplier";
-import Orders from "./Orders";
 import Overview from "./Overview";
 import MainPageNav from "./MainPageNav";
-import ProtectedRoute from "./Login/ProtectedRoute";
-import HumanResource from "./HumanResource";
-import ProjectManagement from "./PM";
-import ProductionProgress from "./PM/ProductionProgress";
-import Inventory from "./Inventory";
 import './style.css';
-import OrderCreate from "./Orders/orderCreate";
-import OrderEdit from "./Orders/orderEdit";
-import ProductManagement from "./Product";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useMachiningAccess } from "./Machining/useMachiningAccess";
+
+const ProjectManagement = lazy(() => import("./PM"));
+const ProductionProgress = lazy(() => import("./PM/ProductionProgress"));
+const Inventory = lazy(() => import("./Inventory"));
+const OrderCreate = lazy(() => import("./Orders/orderCreate"));
+const OrderEdit = lazy(() => import("./Orders/orderEdit"));
+const ProductManagement = lazy(() => import("./Product"));
+const Orders = lazy(() => import("./Orders"));
+const Customer = lazy(() => import("./Customer"));
+const SupplierManagement = lazy(() => import("./Supplier"));
+const HumanResource = lazy(() => import("./HumanResource"));
+const Account = lazy(() => import("./Account"));
+const Machining = lazy(() => import("./Machining"));
 
 export default function EZ_ERP() {
+    const { pathname } = useLocation();
+    const [menu, setMenu] = useState(false);
+    const [compact, setCompact] = useState(false);
+    const access = useMachiningAccess();
+    useEffect(() => {
+        setMenu(false);
+        window.scrollTo(0, 0);
+    }, [pathname]);
+
     return (
-        <div id="ezerp" className="ezerp-container">
-
-            <WelcomeBadge />
-
-
-            <div className="ezerp-main-container">
-
-                <MainPageNav />
-
-
-                <div id="ezerp-content" className="ezerp-main-content">
+        <div id="ezerp" className={'ezerp-container' + (compact ? ' is-compact' : '')}>
+            <WelcomeBadge openMenu={() => setMenu(true)} menuOpen={menu} />
+            <MainPageNav show={menu} close={() => setMenu(false)} canReport={access.allowed}
+                compact={compact} toggle={() => setCompact(!compact)} />
+            <main id="ezerp-content" className="ezerp-main-content">
+                <Suspense fallback={<div className="erp-loading" role="status">正在加载…</div>}>
                     <Routes>
-                        <Route path="Overview/*" element={<ProtectedRoute><Overview /></ProtectedRoute>} />
+                        <Route path="Overview/*" element={<Overview access={access} />} />
                         <Route path="" element={<Navigate to="Overview" />} />
-                        <Route path="Orders/*" element={<ProtectedRoute><Orders /></ProtectedRoute>} />
-                        <Route path="Orders/:orderNumber" element={<ProtectedRoute><Orders /></ProtectedRoute>} />
-                        <Route path="Orders/:orderNumber/edit" element={<ProtectedRoute><OrderEdit /></ProtectedRoute>} />
-                        <Route path="Orders/new" element={<ProtectedRoute><OrderCreate /></ProtectedRoute>} />
-                        <Route path="PM" element={<ProtectedRoute><ProjectManagement /></ProtectedRoute>} />
-                        <Route path="PM/:orderNumber/Production" element={<ProtectedRoute><ProductionProgress /></ProtectedRoute>} />
-                        <Route path="Customers/*" element={<ProtectedRoute><Customer /></ProtectedRoute>} />
-                        <Route path="Suppliers/*" element={<ProtectedRoute><SupplierManagement /></ProtectedRoute>} />
-                        <Route path="Product" element={<ProtectedRoute><ProductManagement /></ProtectedRoute>} />
-                        <Route path="Account/*" element={<ProtectedRoute><Account /></ProtectedRoute>} />
-                        <Route path="HR/*" element={<ProtectedRoute><HumanResource /></ProtectedRoute>} />
-                        <Route path="Inventory/*" element={<ProtectedRoute><Inventory /></ProtectedRoute>} />
+                        <Route path="Orders/*" element={<Orders />} />
+                        <Route path="Orders/:orderNumber" element={<Orders />} />
+                        <Route path="Orders/:orderNumber/edit" element={<OrderEdit />} />
+                        <Route path="Orders/new" element={<OrderCreate />} />
+                        <Route path="PM" element={<ProjectManagement />} />
+                        <Route path="PM/:orderNumber/Production" element={<ProductionProgress />} />
+                        <Route path="Customers/*" element={<Customer />} />
+                        <Route path="Suppliers/*" element={<SupplierManagement />} />
+                        <Route path="Product" element={<ProductManagement />} />
+                        <Route path="Account/*" element={<Account />} />
+                        <Route path="HR/*" element={<HumanResource />} />
+                        <Route path="Inventory/*" element={<Inventory />} />
+                        <Route path="Machining" element={<Machining />} />
+                        <Route path="*" element={<Navigate to="/EZERP/Overview" replace />} />
                     </Routes>
-                </div>
-            </div>
+                </Suspense>
+            </main>
         </div>
-    )
+    );
 }
